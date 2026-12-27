@@ -270,6 +270,9 @@ function mapMediaItem(src, raw, libraryId) {
     originalTitle: String(raw.original_title || raw.original_name || ''),
     plot: String(raw.overview || raw.plot || raw.summary || ''),
     rating: rating,
+    // 飞牛作品的 GUID 是站内标识，外部 ID 使用独立字段。
+    tmdbId: Number(raw.tmdb_id || raw.tmdbid) || 0,
+    bangumiId: Number(raw.bangumi_id || raw.bgm_id) || 0,
     year: parseYear(raw.year || raw.release_date || raw.first_air_date),
     premiered: String(raw.release_date || raw.first_air_date || ''),
     runtime: Number(raw.runtime || 0) || 0,

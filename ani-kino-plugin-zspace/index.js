@@ -277,6 +277,11 @@ function mapMediaItem(src, raw, libraryId) {
   const poster = tags.Primary ? buildImageURL(src, id, 'Primary', tags.Primary, 600) : ''
   const backdrop = backdropTags.length > 0 ? buildImageURL(src, id, 'Backdrop/0', backdropTags[0], 1440) : ''
   const userData = raw.UserData || {}
+  // 极影视兼容 Emby 的 ProviderIds，统一键名大小写后读取作品 ID。
+  const providerIds = {}
+  Object.keys(raw.ProviderIds || {}).forEach(function (key) {
+    providerIds[key.toLowerCase()] = raw.ProviderIds[key]
+  })
   const actors = []
   if (Array.isArray(raw.People)) {
     for (let i = 0; i < raw.People.length && actors.length < 12; i++) {
@@ -300,6 +305,8 @@ function mapMediaItem(src, raw, libraryId) {
     plot: String(raw.Overview || ''),
     rating: Number(raw.CommunityRating || 0) || 0,
     year: Number(raw.ProductionYear || 0) || 0,
+    tmdbId: Number(providerIds.tmdb) || 0,
+    bangumiId: Number(providerIds.bangumi || providerIds.bgm || providerIds.bgmtv || providerIds.bangumitv) || 0,
     premiered: String(raw.PremiereDate || '').slice(0, 10),
     runtime: Math.round(ticksToSec(raw.RunTimeTicks) / 60),
     genres: Array.isArray(raw.Genres) ? raw.Genres.map(String) : [],
@@ -455,7 +462,7 @@ function listHomeShelves(src) {
       src,
       'GET',
       '/Users/{userId}/Items?ParentId=' + encodeURIComponent(vId) +
-        '&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=24&Fields=Overview,Genres,ProductionYear',
+        '&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=24&Fields=Overview,Genres,ProductionYear,ProviderIds',
     )
     const rawItems = (itemsData && itemsData.Items) || []
     shelves.push({
@@ -480,7 +487,7 @@ function listShelfItems(src, shelfID) {
     src,
     'GET',
     '/Users/{userId}/Items?ParentId=' + encodeURIComponent(shelfID) +
-      '&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=300&Fields=Overview,Genres,ProductionYear',
+      '&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=300&Fields=Overview,Genres,ProductionYear,ProviderIds',
   )
   return ((data && data.Items) || []).map(function (it) {
     return mapMediaItem(src, it, shelfID)
@@ -494,7 +501,7 @@ function listItems(src) {
   const data = authedRequest(
     src,
     'GET',
-    '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=300&Fields=Overview,Genres,ProductionYear',
+    '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=300&Fields=Overview,Genres,ProductionYear,ProviderIds',
   )
   return ((data && data.Items) || []).map(function (it) {
     return mapMediaItem(src, it, '')
@@ -510,7 +517,7 @@ function searchItems(src, keyword) {
     'GET',
     '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series&SearchTerm=' +
       encodeURIComponent(keyword || '') +
-      '&Limit=40&Fields=Overview,Genres,ProductionYear',
+      '&Limit=40&Fields=Overview,Genres,ProductionYear,ProviderIds',
   )
   return ((data && data.Items) || []).map(function (it) {
     return mapMediaItem(src, it, '')
@@ -524,7 +531,7 @@ function getPlayDetail(src, itemID) {
   const info = authedRequest(
     src,
     'GET',
-    '/Users/{userId}/Items/' + encodeURIComponent(itemID) + '?Fields=Overview,Genres,People,MediaSources,Path',
+    '/Users/{userId}/Items/' + encodeURIComponent(itemID) + '?Fields=Overview,Genres,People,MediaSources,Path,ProviderIds',
   )
   const item = mapMediaItem(src, info, '')
   const episodes = []
@@ -611,7 +618,7 @@ function listContinueWatching(src, limit) {
   const data = authedRequest(
     src,
     'GET',
-    '/Users/{userId}/Items/Resume?Recursive=true&MediaTypes=Video&Limit=' + maxN + '&Fields=Overview,ProductionYear',
+    '/Users/{userId}/Items/Resume?Recursive=true&MediaTypes=Video&Limit=' + maxN + '&Fields=Overview,ProductionYear,ProviderIds',
   )
   const arr = (data && data.Items) || []
   const out = []
@@ -624,7 +631,7 @@ function listContinueWatching(src, limit) {
     const isEp = String(r.Type || '').toLowerCase() === 'episode'
     const item = mapMediaItem(
       src,
-      isEp ? Object.assign({}, r, { Id: r.SeriesId || r.Id, Name: r.SeriesName || r.Name, Type: 'Series' }) : r,
+      isEp ? Object.assign({}, r, { Id: r.SeriesId || r.Id, Name: r.SeriesName || r.Name, Type: 'Series', ProviderIds: {} }) : r,
       '',
     )
     out.push({
