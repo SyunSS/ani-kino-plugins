@@ -1,0 +1,51 @@
+{
+  "id": "ani-kino-plugin-zspace",
+  "name": "极空间 (极影视)",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "接入极空间「极影视」媒体库服务（Emby 兼容协议），免重复刮削，支持海报墙、分类书架、全库搜索、原画直连播放、离线下载、收藏与观看进度双向同步。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "source",
+  "sourceType": "zspace",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "capabilities": [
+    "shelf",
+    "search",
+    "favorite",
+    "history",
+    "progress",
+    "download",
+    "count",
+    "resolve",
+    "imageHeaders"
+  ],
+  "permissions": ["http"],
+  "tags": ["媒体源", "NAS", "官方"],
+  "params": {
+    "fields": [
+      {
+        "key": "url",
+        "label": "极影视媒体库地址",
+        "type": "url",
+        "required": true,
+        "placeholder": "http://192.168.1.20:8096（极影视 → 设置 → 媒体库服务）"
+      },
+      {
+        "key": "username",
+        "label": "媒体库账号",
+        "type": "text",
+        "required": true,
+        "placeholder": "极影视媒体库服务中设置的用户名"
+      },
+      {
+        "key": "password",
+        "label": "媒体库密码",
+        "type": "password",
+        "required": true,
+        "placeholder": "极影视媒体库服务中设置的密码"
+      }
+    ]
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "id": "ani-kino-plugin-fnos",
+  "name": "飞牛影视 (fnOS)",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "接入飞牛私有云（fnOS）影视库，支持分类书架、全库搜索、电影与多季剧集详情、原画直链播放、离线下载与观看进度双向同步。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "source",
+  "sourceType": "fnos",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "capabilities": [
+    "shelf",
+    "search",
+    "history",
+    "progress",
+    "download",
+    "count",
+    "resolve",
+    "imageHeaders"
+  ],
+  "permissions": ["http"],
+  "tags": ["媒体源", "NAS", "官方"],
+  "params": {
+    "fields": [
+      {
+        "key": "url",
+        "label": "飞牛影视地址",
+        "type": "url",
+        "required": true,
+        "placeholder": "http://192.168.1.10:5666"
+      },
+      {
+        "key": "username",
+        "label": "用户名",
+        "type": "text",
+        "required": true,
+        "placeholder": "飞牛 NAS 登录账号"
+      },
+      {
+        "key": "password",
+        "label": "密码",
+        "type": "password",
+        "required": true,
+        "placeholder": "飞牛 NAS 登录密码"
+      },
+      {
+        "key": "appName",
+        "label": "影视应用路径前缀",
+        "type": "text",
+        "required": false,
+        "default": "v",
+        "placeholder": "默认 v（通常无需修改）"
+      }
+    ]
+  }
+}

@@ -1,0 +1,712 @@
+/**
+ * AniKino 官方插件：极空间 (极影视 ZSpace)
+ *
+ * 设计说明：
+ * 1. 对接极空间「极影视 → 设置 → 媒体库服务」原生提供的 Emby 兼容协议，实现免重复刮削。
+ * 2. 针对极影视兼容层做了以下适配：
+ *    - 登录时自动兼容无 `/emby` 前缀与带 `/emby` 前缀两种路由；
+ *    - 播放与下载统一使用 `/Videos/{id}/stream?static=true` 原画直链，避免触发极空间服务端转码；
+ *    - 持久化设备标识（DeviceId）、Token 与 UserId 至插件隔离 KV，Token 失效（401）时自动重登；
+ *    - 海报/背景图走本机图片代理并自动附加 `X-Emby-Token`，User-Agent 由宿主强制锁定。
+ */
+
+const CLIENT_NAME = 'AniKino'
+const DEVICE_NAME = 'AniKino Desktop'
+const CLIENT_VERSION = '1.0.0'
+
+/**
+ * 规范化极影视媒体库服务地址，去除末尾多余斜杠。
+ * @param {object} src 播放源配置
+ * @returns {string}
+ */
+function normalizeBaseURL(src) {
+  const raw = String((src && src.url) || '').trim().replace(/\/+$/, '')
+  if (!raw) throw new Error('请填写极影视媒体库服务地址')
+  return raw
+}
+
+/**
+ * 生成当前极空间源（地址 + 账号维度）的本地 KV 缓存键。
+ * @param {object} src 播放源配置
+ * @param {string} suffix 键后缀（dev | token | uid）
+ * @returns {string}
+ */
+function cacheKey(src, suffix) {
+  const base = normalizeBaseURL(src)
+  const user = String((src && src.username) || '').trim()
+  return 'zspace:' + suffix + ':' + anikino.crypto.md5(base + '|' + user)
+}
+
+/**
+ * 获取或生成稳定的客户端 DeviceId，避免每次请求在极影视端产生大量新设备会话。
+ * @param {object} src 播放源配置
+ * @returns {string}
+ */
+function getDeviceId(src) {
+  const k = cacheKey(src, 'dev')
+  let id = anikino.kv.get(k)
+  if (!id) {
+    id = 'anikino-zspace-' + anikino.crypto.uuid()
+    anikino.kv.set(k, id)
+  }
+  return id
+}
+
+/**
+ * 拼装 Emby 协议要求的 X-Emby-Authorization 鉴权头。
+ * @param {object} src 播放源配置
+ * @param {string} token 访问令牌
+ * @returns {string}
+ */
+function buildAuthHeader(src, token) {
+  let h =
+    'MediaBrowser Client="' + CLIENT_NAME + '", ' +
+    'Device="' + DEVICE_NAME + '", ' +
+    'DeviceId="' + getDeviceId(src) + '", ' +
+    'Version="' + CLIENT_VERSION + '"'
+  if (token) {
+    h += ', Token="' + token + '"'
+  }
+  return h
+}
+
+/**
+ * 构造极影视通用请求头（注意：User-Agent 由宿主强制锁定，插件不覆写 UA）。
+ * @param {object} src 播放源配置
+ * @param {string} token 访问令牌
+ * @returns {Record<string, string>}
+ */
+function buildHeaders(src, token) {
+  const headers = {
+    Accept: 'application/json',
+    'X-Emby-Authorization': buildAuthHeader(src, token),
+  }
+  if (token) {
+    headers['X-Emby-Token'] = token
+  }
+  return headers
+}
+
+/**
+ * 安全解析 JSON 响应体，解析失败返回空对象。
+ * @param {string} body 响应文本
+ * @returns {object}
+ */
+function parseJSONSafe(body) {
+  if (!body) return {}
+  try {
+    return JSON.parse(body)
+  } catch (_) {
+    return {}
+  }
+}
+
+/**
+ * 发起单次 HTTP 请求（通过宿主 anikino.http.request 复用代理与 TLS 配置）。
+ * @param {object} src 播放源配置
+ * @param {string} method HTTP 方法
+ * @param {string} path 相对路径或完整 URL
+ * @param {object} [opts] 可选参数：token / headers / json / timeoutMs
+ * @returns {{status: number, headers: object, data: object, rawBody: string}}
+ */
+function doRequest(src, method, path, opts) {
+  opts = opts || {}
+  const base = normalizeBaseURL(src)
+  const fullURL = path.indexOf('http://') === 0 || path.indexOf('https://') === 0 ? path : base + path
+  const headers = Object.assign({}, buildHeaders(src, opts.token || ''), opts.headers || {})
+  let bodyStr = ''
+  if (opts.json !== undefined) {
+    headers['Content-Type'] = 'application/json'
+    bodyStr = JSON.stringify(opts.json)
+  }
+  const resp = anikino.http.request({
+    method: method,
+    url: fullURL,
+    headers: headers,
+    body: bodyStr,
+    timeoutMs: opts.timeoutMs || 15000,
+    skipTlsVerify: Boolean(src && src.skipTlsVerify),
+    proxyUrl: String((src && src.proxyUrl) || ''),
+  })
+  return {
+    status: resp.status,
+    headers: resp.headers || {},
+    data: parseJSONSafe(resp.body),
+    rawBody: resp.body,
+  }
+}
+
+/**
+ * 使用极影视媒体库账号密码登录，获取并缓存 AccessToken 与 UserId。
+ * @param {object} src 播放源配置
+ * @returns {{token: string, userId: string}}
+ */
+function login(src) {
+  const username = String((src && src.username) || '').trim()
+  const password = String((src && src.password) || '')
+  if (!username) {
+    throw new Error('请填写极影视媒体库账号')
+  }
+
+  // 优先请求标准路径，若返回 404 则回退带 /emby 前缀的路径
+  let res = doRequest(src, 'POST', '/Users/AuthenticateByName', {
+    json: { Username: username, Pw: password },
+  })
+  if (res.status === 404) {
+    res = doRequest(src, 'POST', '/emby/Users/AuthenticateByName', {
+      json: { Username: username, Pw: password },
+    })
+  }
+  if (res.status >= 400) {
+    throw new Error('极影视登录失败（HTTP ' + res.status + '），请确认已开启媒体库服务且账号密码正确')
+  }
+  const token = String((res.data && res.data.AccessToken) || '')
+  const userId = String((res.data && res.data.User && res.data.User.Id) || '')
+  if (!token || !userId) {
+    throw new Error('极影视登录响应缺少 AccessToken 或 UserId')
+  }
+  anikino.kv.set(cacheKey(src, 'token'), token)
+  anikino.kv.set(cacheKey(src, 'uid'), userId)
+  return { token: token, userId: userId }
+}
+
+/**
+ * 获取当前有效会话（Token + UserId）；缺失或强制刷新时重新登录。
+ * @param {object} src 播放源配置
+ * @param {boolean} forceRefresh 是否强制刷新会话
+ * @returns {{token: string, userId: string}}
+ */
+function ensureSession(src, forceRefresh) {
+  if (!forceRefresh) {
+    const token = (src && (src.token || src.apiKey)) || anikino.kv.get(cacheKey(src, 'token'))
+    const userId = (src && src.userId) || anikino.kv.get(cacheKey(src, 'uid'))
+    if (token && userId) {
+      return { token: token, userId: userId }
+    }
+  }
+  return login(src)
+}
+
+/**
+ * 发起带鉴权的极影视 API 请求，自动替换路径中的 {userId} 占位符并在 401 时重登重试一次。
+ * @param {object} src 播放源配置
+ * @param {string} method HTTP 方法
+ * @param {string} path 含可选 {userId} 占位符的接口路径
+ * @param {object} [opts] 请求参数
+ * @returns {object}
+ */
+function authedRequest(src, method, path, opts) {
+  let sess = ensureSession(src, false)
+  const resolvedPath = path.replace(/\{userId\}/g, encodeURIComponent(sess.userId))
+  let res = doRequest(src, method, resolvedPath, Object.assign({}, opts, { token: sess.token }))
+  if (res.status === 401) {
+    sess = ensureSession(src, true)
+    const retryPath = path.replace(/\{userId\}/g, encodeURIComponent(sess.userId))
+    res = doRequest(src, method, retryPath, Object.assign({}, opts, { token: sess.token }))
+  }
+  if (res.status >= 400) {
+    throw new Error('极影视接口请求失败：HTTP ' + res.status)
+  }
+  return res.data
+}
+
+/**
+ * 构造极影视图片地址并转换为本机图片代理 URL（自动附带鉴权头与本地缓存）。
+ * @param {object} src 播放源配置
+ * @param {string} itemId 条目或人物 ID
+ * @param {string} imgType 图片类型（Primary | Backdrop/0）
+ * @param {string} tag 图片缓存指纹 tag
+ * @param {number} maxWidth 目标最大宽度
+ * @returns {string}
+ */
+function buildImageURL(src, itemId, imgType, tag, maxWidth) {
+  if (!itemId) return ''
+  const base = normalizeBaseURL(src)
+  const w = maxWidth || 600
+  let raw = base + '/Items/' + encodeURIComponent(itemId) + '/Images/' + imgType + '?maxWidth=' + w + '&quality=90'
+  if (tag) {
+    raw += '&tag=' + encodeURIComponent(tag)
+  }
+  if (src && src.id) {
+    return anikino.imageProxyUrl(src.id, raw)
+  }
+  return raw
+}
+
+/**
+ * 将 Emby 协议的 100 纳秒刻度（Ticks）换算为秒。
+ * @param {number} ticks
+ * @returns {number}
+ */
+function ticksToSec(ticks) {
+  const n = Number(ticks || 0)
+  return n > 0 ? n / 10000000 : 0
+}
+
+/**
+ * 将秒数换算为 Emby 协议的 100 纳秒刻度（Ticks）。
+ * @param {number} sec
+ * @returns {number}
+ */
+function secToTicks(sec) {
+  const n = Number(sec || 0)
+  return n > 0 ? Math.floor(n * 10000000) : 0
+}
+
+/**
+ * 将 Emby 条目类型映射为 AniKino 标准媒体类型（movie | series）。
+ * @param {string} rawType
+ * @returns {'movie'|'series'}
+ */
+function mapMediaType(rawType) {
+  return String(rawType || '').toLowerCase() === 'movie' ? 'movie' : 'series'
+}
+
+/**
+ * 将极影视返回的原始条目映射为 AniKino 标准 MediaItem 结构（含演职员与收藏/已看状态）。
+ * @param {object} src 播放源配置
+ * @param {object} raw 极影视条目对象
+ * @param {string} libraryId 所属媒体库 ID
+ * @returns {object}
+ */
+function mapMediaItem(src, raw, libraryId) {
+  raw = raw || {}
+  const id = String(raw.Id || '')
+  const tags = raw.ImageTags || {}
+  const backdropTags = Array.isArray(raw.BackdropImageTags) ? raw.BackdropImageTags : []
+  const poster = tags.Primary ? buildImageURL(src, id, 'Primary', tags.Primary, 600) : ''
+  const backdrop = backdropTags.length > 0 ? buildImageURL(src, id, 'Backdrop/0', backdropTags[0], 1440) : ''
+  const userData = raw.UserData || {}
+  const actors = []
+  if (Array.isArray(raw.People)) {
+    for (let i = 0; i < raw.People.length && actors.length < 12; i++) {
+      const p = raw.People[i]
+      actors.push({
+        name: String(p.Name || ''),
+        role: String(p.Role || ''),
+        type: String(p.Type || 'Actor'),
+        thumb: p.PrimaryImageTag && p.Id ? buildImageURL(src, p.Id, 'Primary', p.PrimaryImageTag, 240) : '',
+      })
+    }
+  }
+  return {
+    id: id,
+    sourceId: src.id || '',
+    sourceType: src.type || 'zspace',
+    libraryId: String(libraryId || raw.ParentId || ''),
+    mediaType: mapMediaType(raw.Type),
+    title: String(raw.Name || '未命名作品'),
+    originalTitle: String(raw.OriginalTitle || ''),
+    plot: String(raw.Overview || ''),
+    rating: Number(raw.CommunityRating || 0) || 0,
+    year: Number(raw.ProductionYear || 0) || 0,
+    premiered: String(raw.PremiereDate || '').slice(0, 10),
+    runtime: Math.round(ticksToSec(raw.RunTimeTicks) / 60),
+    genres: Array.isArray(raw.Genres) ? raw.Genres.map(String) : [],
+    actors: actors,
+    posterUrl: poster,
+    backdropUrl: backdrop,
+    backdropUrls: backdrop ? [backdrop] : [],
+    favorite: Boolean(userData.IsFavorite),
+    played: Boolean(userData.Played),
+    totalEpisodes: Number(raw.ChildCount || 0) || 0,
+    episodeCount: Number(raw.ChildCount || 0) || 0,
+  }
+}
+
+/**
+ * 根据视频流宽高推导清晰度标签（8K / 4K / 2K / 1080P / 720P / SD）。
+ * @param {number} w 视频宽度
+ * @param {number} h 视频高度
+ * @returns {string}
+ */
+function detectResolution(w, h) {
+  if (w >= 7000 || h >= 4000) return '8K'
+  if (w >= 3200 || h >= 1800) return '4K'
+  if (w >= 2400 || h >= 1300) return '2K'
+  if (w >= 1800 || h >= 1000) return '1080P'
+  if (w >= 1200 || h >= 700) return '720P'
+  return w > 0 ? 'SD' : ''
+}
+
+/**
+ * 将极影视分集或电影正片映射为 AniKino 标准 EpisodeItem 结构（含画质规格与外挂字幕提取）。
+ * @param {object} src 播放源配置
+ * @param {string} itemId 所属作品 ID
+ * @param {object} raw 极影视条目对象
+ * @returns {object}
+ */
+function mapEpisode(src, itemId, raw) {
+  raw = raw || {}
+  const epId = String(raw.Id || '')
+  const userData = raw.UserData || {}
+  const tags = raw.ImageTags || {}
+  const ms = Array.isArray(raw.MediaSources) && raw.MediaSources.length > 0 ? raw.MediaSources[0] : null
+  let videoWidth = 0
+  let videoHeight = 0
+  let videoCodec = ''
+  let videoRange = ''
+  const subs = []
+  if (ms && Array.isArray(ms.MediaStreams)) {
+    for (let i = 0; i < ms.MediaStreams.length; i++) {
+      const st = ms.MediaStreams[i]
+      if (st.Type === 'Video' && !videoWidth) {
+        videoWidth = Number(st.Width || 0) || 0
+        videoHeight = Number(st.Height || 0) || 0
+        videoCodec = String(st.Codec || '').toUpperCase()
+        videoRange = String(st.VideoRange || '')
+      } else if (st.Type === 'Subtitle' && st.IsExternal) {
+        // 提取外挂字幕下载直链，供播放器挂载与离线下载联动保存
+        const fmt = String(st.Codec || 'srt').toLowerCase()
+        const base = normalizeBaseURL(src)
+        const sess = ensureSession(src, false)
+        const subURL =
+          base +
+          '/Videos/' + encodeURIComponent(epId) +
+          '/' + encodeURIComponent(ms.Id || epId) +
+          '/Subtitles/' + String(st.Index) +
+          '/Stream.' + encodeURIComponent(fmt) +
+          '?api_key=' + encodeURIComponent(sess.token)
+        subs.push({
+          title: String(st.DisplayTitle || st.Title || st.Language || ('字幕 ' + (subs.length + 1))),
+          language: String(st.Language || ''),
+          format: fmt,
+          url: subURL,
+        })
+      }
+    }
+  }
+  const filePath = String((ms && ms.Path) || raw.Path || '')
+  const segs = filePath.split(/[/\\]/)
+  const fileName = segs.length > 0 ? segs[segs.length - 1] : ''
+
+  return {
+    id: epId,
+    itemId: itemId,
+    season: Number(raw.ParentIndexNumber != null ? raw.ParentIndexNumber : 1) || 1,
+    seasonTitle: String(raw.SeasonName || ('第 ' + (raw.ParentIndexNumber || 1) + ' 季')),
+    episode: Number(raw.IndexNumber != null ? raw.IndexNumber : 1) || 1,
+    episodeTitle: String(raw.Name || ('第 ' + (raw.IndexNumber || 1) + ' 集')),
+    overview: String(raw.Overview || ''),
+    aired: String(raw.PremiereDate || '').slice(0, 10),
+    filePath: filePath,
+    fileName: fileName,
+    fileSize: Number((ms && ms.Size) || 0) || 0,
+    thumbUrl: tags.Primary ? buildImageURL(src, epId, 'Primary', tags.Primary, 640) : '',
+    streamUrl: '', // 起播与下载时由 resolveStream 动态构造原画直链
+    videoResolution: detectResolution(videoWidth, videoHeight),
+    videoWidth: videoWidth,
+    videoHeight: videoHeight,
+    videoCodec: videoCodec,
+    videoRange: videoRange,
+    bitrate: Number((ms && ms.Bitrate) || 0) || 0,
+    subtitles: subs,
+    played: Boolean(userData.Played),
+    positionSec: ticksToSec(userData.PlaybackPositionTicks),
+    durationSec: ticksToSec(raw.RunTimeTicks),
+  }
+}
+
+// ==================== 导出标准 AniKino 媒体源插件钩子 ====================
+
+/**
+ * 校验极影视媒体库服务连通性并完成登录，返回附带 Token 与 UserId 的配置。
+ */
+function testConnection(src) {
+  const sess = login(src)
+  return Object.assign({}, src, {
+    token: sess.token,
+    userId: sess.userId,
+    online: true,
+  })
+}
+
+/**
+ * 判断播放源是否已具备地址与有效登录令牌。
+ */
+function isOnline(src) {
+  return Boolean(src && src.url && (src.token || anikino.kv.get(cacheKey(src, 'token'))))
+}
+
+/**
+ * 查询极影视中电影与剧集的总条目数。
+ */
+function countItems(src) {
+  const data = authedRequest(
+    src,
+    'GET',
+    '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series&Limit=1&EnableTotalRecordCount=true',
+  )
+  return Number((data && data.TotalRecordCount) || 0) || 0
+}
+
+/**
+ * 拉取首页分类书架（按极影视媒体库视图分组，每库取最新 24 部作品）。
+ */
+function listHomeShelves(src) {
+  const viewsData = authedRequest(src, 'GET', '/Users/{userId}/Views')
+  const views = (viewsData && viewsData.Items) || []
+  const shelves = []
+  for (let i = 0; i < views.length; i++) {
+    const v = views[i]
+    const vId = String(v.Id || '')
+    if (!vId) continue
+    const itemsData = authedRequest(
+      src,
+      'GET',
+      '/Users/{userId}/Items?ParentId=' + encodeURIComponent(vId) +
+        '&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=24&Fields=Overview,Genres,ProductionYear',
+    )
+    const rawItems = (itemsData && itemsData.Items) || []
+    shelves.push({
+      id: vId,
+      sourceId: src.id || '',
+      title: String(v.Name || '极影视媒体库'),
+      kind: 'library',
+      total: Number((itemsData && itemsData.TotalRecordCount) || rawItems.length) || rawItems.length,
+      items: rawItems.map(function (it) {
+        return mapMediaItem(src, it, vId)
+      }),
+    })
+  }
+  return shelves
+}
+
+/**
+ * 拉取指定二级媒体库（书架）下的完整作品列表。
+ */
+function listShelfItems(src, shelfID) {
+  const data = authedRequest(
+    src,
+    'GET',
+    '/Users/{userId}/Items?ParentId=' + encodeURIComponent(shelfID) +
+      '&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=300&Fields=Overview,Genres,ProductionYear',
+  )
+  return ((data && data.Items) || []).map(function (it) {
+    return mapMediaItem(src, it, shelfID)
+  })
+}
+
+/**
+ * 拉取极影视全库作品列表。
+ */
+function listItems(src) {
+  const data = authedRequest(
+    src,
+    'GET',
+    '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=300&Fields=Overview,Genres,ProductionYear',
+  )
+  return ((data && data.Items) || []).map(function (it) {
+    return mapMediaItem(src, it, '')
+  })
+}
+
+/**
+ * 按关键字在极影视全库检索电影与剧集。
+ */
+function searchItems(src, keyword) {
+  const data = authedRequest(
+    src,
+    'GET',
+    '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series&SearchTerm=' +
+      encodeURIComponent(keyword || '') +
+      '&Limit=40&Fields=Overview,Genres,ProductionYear',
+  )
+  return ((data && data.Items) || []).map(function (it) {
+    return mapMediaItem(src, it, '')
+  })
+}
+
+/**
+ * 拉取作品详情与全部分集列表，并自动定位最近未看完的续播分集。
+ */
+function getPlayDetail(src, itemID) {
+  const info = authedRequest(
+    src,
+    'GET',
+    '/Users/{userId}/Items/' + encodeURIComponent(itemID) + '?Fields=Overview,Genres,People,MediaSources,Path',
+  )
+  const item = mapMediaItem(src, info, '')
+  const episodes = []
+
+  if (item.mediaType === 'movie') {
+    episodes.push(mapEpisode(src, item.id, info))
+  } else {
+    const epData = authedRequest(
+      src,
+      'GET',
+      '/Shows/' + encodeURIComponent(itemID) +
+        '/Episodes?UserId={userId}&Fields=Overview,MediaSources,Path,UserData',
+    )
+    const rawEps = (epData && epData.Items) || []
+    for (let i = 0; i < rawEps.length; i++) {
+      episodes.push(mapEpisode(src, item.id, rawEps[i]))
+    }
+  }
+
+  // 优先定位到有播放进度且尚未看完的分集，否则默认选中第一集
+  let lastEpisodeId = ''
+  let lastPosition = 0
+  for (let i = 0; i < episodes.length; i++) {
+    if (!episodes[i].played && episodes[i].positionSec > 5) {
+      lastEpisodeId = episodes[i].id
+      lastPosition = episodes[i].positionSec
+      break
+    }
+  }
+  if (!lastEpisodeId && episodes.length > 0) {
+    lastEpisodeId = episodes[0].id
+  }
+
+  return {
+    item: item,
+    episodes: episodes,
+    lastEpisodeId: lastEpisodeId,
+    lastPosition: lastPosition,
+    isAdmin: false,
+  }
+}
+
+/**
+ * 构造原画静态直链（static=true 不触发极空间转码）并附带鉴权头与外挂字幕列表。
+ */
+function resolveStream(src, itemID, episodeID) {
+  const targetId = episodeID || itemID
+  const sess = ensureSession(src, false)
+  const base = normalizeBaseURL(src)
+  const info = authedRequest(
+    src,
+    'GET',
+    '/Users/{userId}/Items/' + encodeURIComponent(targetId) + '?Fields=MediaSources,Path',
+  )
+  const ms = info && Array.isArray(info.MediaSources) && info.MediaSources.length > 0 ? info.MediaSources[0] : null
+  const mediaSourceId = (ms && ms.Id) || targetId
+  const streamURL =
+    base +
+    '/Videos/' + encodeURIComponent(targetId) +
+    '/stream?static=true&MediaSourceId=' + encodeURIComponent(mediaSourceId) +
+    '&api_key=' + encodeURIComponent(sess.token)
+
+  const ep = mapEpisode(src, itemID, info)
+  return {
+    url: streamURL,
+    headers: buildHeaders(src, sess.token),
+    subtitles: ep.subtitles || [],
+  }
+}
+
+/**
+ * 为本机图片代理提供 X-Emby-Token 鉴权请求头。
+ */
+function getImageHeaders(src) {
+  const sess = ensureSession(src, false)
+  return buildHeaders(src, sess.token)
+}
+
+/**
+ * 拉取极影视「继续观看」列表，单集条目自动归并为其所属剧集信息。
+ */
+function listContinueWatching(src, limit) {
+  const maxN = limit > 0 ? limit : 24
+  const data = authedRequest(
+    src,
+    'GET',
+    '/Users/{userId}/Items/Resume?Recursive=true&MediaTypes=Video&Limit=' + maxN + '&Fields=Overview,ProductionYear',
+  )
+  const arr = (data && data.Items) || []
+  const out = []
+  for (let i = 0; i < arr.length; i++) {
+    const r = arr[i]
+    const ud = r.UserData || {}
+    const pos = ticksToSec(ud.PlaybackPositionTicks)
+    const dur = ticksToSec(r.RunTimeTicks)
+    const pct = dur > 0 ? Math.min(100, Math.round((pos / dur) * 100)) : 0
+    const isEp = String(r.Type || '').toLowerCase() === 'episode'
+    const item = mapMediaItem(
+      src,
+      isEp ? Object.assign({}, r, { Id: r.SeriesId || r.Id, Name: r.SeriesName || r.Name, Type: 'Series' }) : r,
+      '',
+    )
+    out.push({
+      historyId: 'remote:' + (src.id || '') + ':' + String(r.Id || ''),
+      item: item,
+      episodeId: String(r.Id || ''),
+      season: Number(r.ParentIndexNumber || 0) || 0,
+      episode: Number(r.IndexNumber || 0) || 0,
+      episodeTitle: String(r.Name || ''),
+      positionSec: pos,
+      durationSec: dur,
+      progressPct: pct,
+      completed: Boolean(ud.Played || pct >= 90),
+      updatedAt: Date.now() - i * 1000,
+    })
+  }
+  return out
+}
+
+/**
+ * 同步切换极影视服务端收藏状态。
+ */
+function setFavorite(src, itemID, favorite) {
+  authedRequest(
+    src,
+    favorite ? 'POST' : 'DELETE',
+    '/Users/{userId}/FavoriteItems/' + encodeURIComponent(itemID),
+  )
+}
+
+/**
+ * 播放中周期向极影视服务端上报播放进度。
+ */
+function reportProgress(src, epID, posSec) {
+  authedRequest(src, 'POST', '/Sessions/Playing/Progress', {
+    json: {
+      ItemId: epID,
+      PositionTicks: secToTicks(posSec),
+      IsPaused: false,
+    },
+  })
+}
+
+/**
+ * 退出播放时向极影视服务端上报停止位置。
+ */
+function reportStopped(src, epID, posSec) {
+  authedRequest(src, 'POST', '/Sessions/Playing/Stopped', {
+    json: {
+      ItemId: epID,
+      PositionTicks: secToTicks(posSec),
+    },
+  })
+}
+
+/**
+ * 手动标记作品或单集为已看 / 未看。
+ */
+function setPlayed(src, itemID, episodeID, played) {
+  const target = episodeID || itemID
+  authedRequest(
+    src,
+    played ? 'POST' : 'DELETE',
+    '/Users/{userId}/PlayedItems/' + encodeURIComponent(target),
+  )
+}
+
+module.exports = {
+  testConnection: testConnection,
+  isOnline: isOnline,
+  countItems: countItems,
+  listHomeShelves: listHomeShelves,
+  listShelfItems: listShelfItems,
+  listItems: listItems,
+  searchItems: searchItems,
+  getPlayDetail: getPlayDetail,
+  resolveStream: resolveStream,
+  getImageHeaders: getImageHeaders,
+  listContinueWatching: listContinueWatching,
+  listWatchHistory: listContinueWatching,
+  setFavorite: setFavorite,
+  reportProgress: reportProgress,
+  reportStopped: reportStopped,
+  setPlayed: setPlayed,
+}
