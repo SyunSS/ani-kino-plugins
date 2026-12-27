@@ -705,6 +705,33 @@ function setPlayed(src, itemID, episodeID, played) {
   )
 }
 
+/**
+ * 调用极影视（Emby 兼容）HideFromResume 接口将作品移出继续观看并保留已看状态。
+ */
+function hideFromResume(src, itemID, episodeID) {
+  const itemReal = String(itemID || '').split('::')[0].trim()
+  const epReal = String(episodeID || '').split('::')[0].trim()
+  if (!itemReal) {
+    throw new Error('无效的条目 ID')
+  }
+  authedRequest(
+    src,
+    'POST',
+    '/Users/{userId}/Items/' + encodeURIComponent(itemReal) + '/HideFromResume?Hide=true',
+  )
+  if (epReal && epReal !== itemReal) {
+    try {
+      authedRequest(
+        src,
+        'POST',
+        '/Users/{userId}/Items/' + encodeURIComponent(epReal) + '/HideFromResume?Hide=true',
+      )
+    } catch (_e) {
+      // 忽略单集重复隐藏失败，以作品级隐藏结果为准
+    }
+  }
+}
+
 module.exports = {
   testConnection: testConnection,
   isOnline: isOnline,
@@ -718,6 +745,7 @@ module.exports = {
   getImageHeaders: getImageHeaders,
   listContinueWatching: listContinueWatching,
   listWatchHistory: listContinueWatching,
+  hideFromResume: hideFromResume,
   setFavorite: setFavorite,
   getPlaybackBookmark: getPlaybackBookmark,
   reportProgress: reportProgress,
