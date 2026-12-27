@@ -470,7 +470,7 @@ function listHomeShelves(src) {
       sourceId: src.id || '',
       title: String(v.Name || '极影视媒体库'),
       kind: 'library',
-      total: Number((itemsData && itemsData.TotalRecordCount) || rawItems.length) || rawItems.length,
+      totalCount: Number(itemsData && itemsData.TotalRecordCount) || 0,
       items: rawItems.map(function (it) {
         return mapMediaItem(src, it, vId)
       }),
@@ -480,18 +480,101 @@ function listHomeShelves(src) {
 }
 
 /**
- * 拉取指定二级媒体库（书架）下的完整作品列表。
+ * 统一构造极影视的媒体库列表请求。普通分页和随机选片使用相同的媒体类型和字段。
  */
-function listShelfItems(src, shelfID) {
-  const data = authedRequest(
+function requestShelfItems(src, shelfID, start, limit, order, ascending) {
+  return authedRequest(
     src,
     'GET',
     '/Users/{userId}/Items?ParentId=' + encodeURIComponent(shelfID) +
-      '&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=300&Fields=Overview,Genres,ProductionYear,ProviderIds',
+      '&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=' + order + '&SortOrder=' +
+      (ascending ? 'Ascending' : 'Descending') + '&StartIndex=' + start + '&Limit=' + limit +
+      '&Fields=Overview,Genres,ProductionYear,ProviderIds',
   )
-  return ((data && data.Items) || []).map(function (it) {
+}
+
+/**
+ * 按服务端的加入日期顺序读取 50 条作品。支持从任意标准分页位置读取。
+ */
+function listShelfItemsPage(src, shelfID, ascending, start) {
+  const limit = 50
+  const data = requestShelfItems(src, shelfID, start, limit, 'DateCreated,SortName', ascending)
+  const raw = (data && data.Items) || []
+  const total = Number(data && data.TotalRecordCount) || 0
+  const end = start + raw.length
+  const hasNext = raw.length > 0 && (total > 0 ? end < total : raw.length === limit)
+  return {
+    items: raw.map(function (it) { return mapMediaItem(src, it, shelfID) }),
+    total: total,
+    start: start,
+    nextStart: hasNext ? end : 0,
+  }
+}
+
+/**
+ * 先由极影视筛选，再读取一页结果，保持同一条件下的稳定顺序。
+ */
+function queryShelfPage(src, shelfID, ascending, start, filter) {
+  const size = 50
+  const flags = []
+  if (filter.played === 'watched') flags.push('IsPlayed')
+  if (filter.played === 'unwatched') flags.push('IsUnplayed')
+  if (filter.favorite) flags.push('IsFavorite')
+  if (filter.resumable) flags.push('IsResumable')
+  const parent = shelfID ? 'ParentId=' + encodeURIComponent(shelfID) + '&' : ''
+  let path = '/Users/{userId}/Items?' + parent +
+    'Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=' +
+    (ascending ? 'Ascending' : 'Descending') + '&StartIndex=' + start + '&Limit=' + size +
+    '&Fields=Overview,Genres,ProductionYear,ProviderIds'
+  if (filter.keyword) path += '&SearchTerm=' + encodeURIComponent(filter.keyword)
+  if (filter.genre) path += '&Genres=' + encodeURIComponent(filter.genre)
+  if (filter.year) path += '&Years=' + encodeURIComponent(filter.year)
+  if (filter.minRating) path += '&MinCommunityRating=' + encodeURIComponent(filter.minRating)
+  if (flags.length) path += '&Filters=' + encodeURIComponent(flags.join(','))
+  const response = authedRequest(src, 'GET', path)
+  const raw = (response && response.Items) || []
+  const total = Number(response && response.TotalRecordCount) || 0
+  const end = start + raw.length
+  const hasNext = raw.length && (total > 0 ? end < total : raw.length === size)
+  return {
+    items: raw.map(function (item) { return mapMediaItem(src, item, shelfID) }),
+    total: total,
+    start: start,
+    nextStart: hasNext ? end : 0,
+  }
+}
+
+/**
+ * 按服务端 ProviderIds 查找作品，宿主仍会核对返回记录的真实 ID。
+ */
+function findWorksByID(src, work, limit) {
+  const ids = []
+  if (work.tmdbId) ids.push('tmdb.' + work.tmdbId)
+  if (work.bangumiId) ids.push('bangumi.' + work.bangumiId, 'bgm.' + work.bangumiId)
+  if (!ids.length) return []
+  const type = work.mediaType === 'movie' ? 'Movie' : 'Series'
+  const response = authedRequest(src, 'GET', '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=' + type +
+    '&AnyProviderIdEquals=' + encodeURIComponent(ids.join(',')) + '&Limit=' + limit +
+    '&Fields=ProviderIds,ProductionYear,OriginalTitle,RecursiveItemCount')
+  return ((response && response.Items) || []).slice(0, limit).map(function (item) {
+    return mapMediaItem(src, item, '')
+  })
+}
+
+/**
+ * 通过极影视的 Emby 兼容接口取一小批随机作品。
+ */
+function listRandomShelfItems(src, shelfID, limit) {
+  const data = requestShelfItems(src, shelfID, 0, limit, 'Random', true)
+  const raw = (data && data.Items) || []
+  return raw.slice(0, limit).map(function (it) {
     return mapMediaItem(src, it, shelfID)
   })
+}
+
+/** 旧宿主入口仍只返回一页作品。 */
+function listShelfItems(src, shelfID) {
+  return listShelfItemsPage(src, shelfID, false, 0).items
 }
 
 /**
@@ -511,17 +594,33 @@ function listItems(src) {
 /**
  * 按关键字在极影视全库检索电影与剧集。
  */
-function searchItems(src, keyword) {
+function searchItems(src, keyword, limit) {
   const data = authedRequest(
     src,
     'GET',
     '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series&SearchTerm=' +
       encodeURIComponent(keyword || '') +
-      '&Limit=40&Fields=Overview,Genres,ProductionYear,ProviderIds',
+      '&Limit=' + (limit || 40) + '&Fields=Overview,Genres,ProductionYear,ProviderIds',
   )
   return ((data && data.Items) || []).map(function (it) {
     return mapMediaItem(src, it, '')
   })
+}
+
+/** 读取极影视针对当前作品返回的少量相似推荐。 */
+function listSimilarItems(src, itemID, limit) {
+  const data = authedRequest(src, 'GET', '/Items/' + encodeURIComponent(itemID) +
+    '/Similar?UserId={userId}&Limit=' + limit + '&Fields=ProviderIds,ProductionYear')
+  return ((data && data.Items) || []).slice(0, limit).map(function (item) {
+    return mapMediaItem(src, item, '')
+  })
+}
+
+/** 读取作品元数据，不请求全部分集。 */
+function getWorkSummary(src, itemID) {
+  const row = authedRequest(src, 'GET', '/Users/{userId}/Items/' + encodeURIComponent(itemID) +
+    '?Fields=ProviderIds,OriginalTitle,ProductionYear,RecursiveItemCount,UserData')
+  return mapMediaItem(src, row, '')
 }
 
 /**
@@ -745,9 +844,15 @@ module.exports = {
   countItems: countItems,
   listHomeShelves: listHomeShelves,
   listShelfItems: listShelfItems,
+  listShelfItemsPage: listShelfItemsPage,
+  queryShelfPage: queryShelfPage,
+  findWorksByID: findWorksByID,
+  listRandomShelfItems: listRandomShelfItems,
   listItems: listItems,
   searchItems: searchItems,
   getPlayDetail: getPlayDetail,
+  getWorkSummary: getWorkSummary,
+  listSimilarItems: listSimilarItems,
   resolveStream: resolveStream,
   getImageHeaders: getImageHeaders,
   listContinueWatching: listContinueWatching,

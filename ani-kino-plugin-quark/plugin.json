@@ -1,8 +1,8 @@
 {
   "id": "ani-kino-plugin-quark",
   "name": "夸克网盘直连",
-  "version": "1.0.0",
-  "minVersion": "0.1.0",
+  "version": "1.0.3",
+  "minVersion": "1.0.3",
   "author": "wushuo894",
   "description": "免部署直接挂载夸克网盘影视目录，通过网页 Cookie 获取原画直链，支持目录书架、全盘搜索、剧集自动分集、外挂字幕与离线下载。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",
@@ -12,6 +12,9 @@
   "icon": "icon.svg",
   "capabilities": [
     "shelf",
+    "shelfPaging",
+    "shelfKeyword",
+    "shelfFolders",
     "search",
     "download",
     "count",

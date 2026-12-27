@@ -227,7 +227,7 @@ function listHomeShelves(src) {
       sourceId: src.id || '',
       title: g,
       kind: 'library',
-      total: items.length,
+      totalCount: items.length,
       items: items.slice(0, 24),
     })
   }
@@ -261,7 +261,7 @@ function listItems(src) {
 /**
  * 按频道名称或分组关键字搜索。
  */
-function searchItems(src, keyword) {
+function searchItems(src, keyword, limit) {
   const kw = String(keyword || '').trim().toLowerCase()
   if (!kw) return []
   const data = fetchPlaylist(src, false)
@@ -270,6 +270,7 @@ function searchItems(src, keyword) {
     const ch = data.channels[i]
     if (ch.name.toLowerCase().indexOf(kw) >= 0 || ch.group.toLowerCase().indexOf(kw) >= 0) {
       out.push(mapChannelToItem(src, ch))
+      if (limit > 0 && out.length >= limit) break
     }
   }
   return out

@@ -400,7 +400,7 @@ function listHomeShelves(src) {
       sourceId: src.id || '',
       title: String(lib.name || lib.title || '影视库'),
       kind: 'library',
-      total: Number((itemsData && itemsData.total) || lib.count || rawItems.length) || rawItems.length,
+      totalCount: Number((itemsData && itemsData.total) || lib.count) || 0,
       items: rawItems.map(function (it) {
         return mapMediaItem(src, it, libId)
       }),
@@ -410,21 +410,85 @@ function listHomeShelves(src) {
 }
 
 /**
- * 拉取指定二级媒体库（书架）下的作品列表。
+ * 按服务端的加入日期顺序读取 50 条作品。支持从任意标准分页位置读取。
  */
-function listShelfItems(src, shelfID) {
-  const itemsData = authedRequest(src, 'POST', ENDPOINTS.itemList, {
+function listShelfItemsPage(src, shelfID, ascending, start) {
+  const limit = 50
+  const data = authedRequest(src, 'POST', ENDPOINTS.itemList, {
     json: {
       ancestor_guid: shelfID,
-      page: 1,
-      page_size: 200,
+      page: Math.floor(start / limit) + 1,
+      page_size: limit,
       sort_column: 'create_time',
-      sort_type: 'DESC',
+      sort_type: ascending ? 'ASC' : 'DESC',
     },
   })
-  return extractArray(itemsData).map(function (it) {
-    return mapMediaItem(src, it, shelfID)
-  })
+  const raw = extractArray(data)
+  const total = Number(data && data.total) || 0
+  const end = start + raw.length
+  const hasNext = raw.length > 0 && (total > 0 ? end < total : raw.length === limit)
+  return {
+    items: raw.map(function (it) { return mapMediaItem(src, it, shelfID) }),
+    total: total,
+    start: start,
+    nextStart: hasNext ? end : 0,
+  }
+}
+
+const shelfSearchCursors = new Map()
+
+/**
+ * 飞牛的全局搜索没有媒体库范围。库内搜索按目录页增量过滤并保存续读位置。
+ */
+function queryShelfPage(src, shelfID, ascending, start, filter) {
+  const size = 50
+  const keyword = String(filter.keyword || '').trim().toLowerCase()
+  if (!keyword) return listShelfItemsPage(src, shelfID, ascending, start)
+  const key = JSON.stringify([src.id, shelfID, ascending, keyword])
+  const now = Date.now()
+  let state = shelfSearchCursors.get(key)
+  if (!state || (start === 0 && state.expiresAt <= now)) {
+    if (shelfSearchCursors.size >= 16) shelfSearchCursors.delete(shelfSearchCursors.keys().next().value)
+    state = { cursors: new Map([[0, [0, 0]]]), pages: new Map(), pending: null, expiresAt: now + 60000 }
+    shelfSearchCursors.set(key, state)
+  }
+  if (state.pages.has(start)) return state.pages.get(start)
+  const cursor = state.cursors.get(start)
+  if (!cursor) throw new Error('尚未定位到这页，请先浏览前一页')
+  let pending = state.pending
+  if (!pending || pending.start !== start) {
+    pending = { start: start, offset: cursor[0], index: cursor[1], items: [] }
+    state.pending = pending
+  }
+  let finished = false
+  for (let reads = 0; reads < 4 && pending.items.length < size && !finished; reads++) {
+    const page = listShelfItemsPage(src, shelfID, ascending, pending.offset)
+    while (pending.index < page.items.length && pending.items.length < size) {
+      const item = page.items[pending.index++]
+      if (String(item.title || '').toLowerCase().includes(keyword) ||
+          String(item.originalTitle || '').toLowerCase().includes(keyword)) {
+        pending.items.push(item)
+      }
+    }
+    if (pending.index === page.items.length) {
+      finished = !page.nextStart
+      pending.offset = page.nextStart
+      pending.index = 0
+    }
+  }
+  if (!finished && pending.items.length < size) throw new Error('当前媒体库待筛选作品较多，请继续读取下一批')
+  const end = start + pending.items.length
+  const result = { items: pending.items, total: finished ? end : 0, start: start, nextStart: finished ? 0 : end }
+  if (!finished) state.cursors.set(end, [pending.offset, pending.index])
+  if (state.pages.size >= 8) state.pages.delete(state.pages.keys().next().value)
+  state.pages.set(start, result)
+  state.pending = null
+  return result
+}
+
+/** 旧宿主入口仍只返回一页作品。 */
+function listShelfItems(src, shelfID) {
+  return listShelfItemsPage(src, shelfID, false, 0).items
 }
 
 /**
@@ -452,6 +516,12 @@ function searchItems(src, keyword) {
   return extractArray(data).map(function (it) {
     return mapMediaItem(src, it, '')
   })
+}
+
+/** 读取作品元数据，不请求全部分集。 */
+function getWorkSummary(src, itemID) {
+  const row = authedRequest(src, 'GET', ENDPOINTS.itemDetail + '/' + encodeURIComponent(itemID))
+  return mapMediaItem(src, row, '')
 }
 
 /**
@@ -671,9 +741,12 @@ module.exports = {
   countItems: countItems,
   listHomeShelves: listHomeShelves,
   listShelfItems: listShelfItems,
+  listShelfItemsPage: listShelfItemsPage,
+  queryShelfPage: queryShelfPage,
   listItems: listItems,
   searchItems: searchItems,
   getPlayDetail: getPlayDetail,
+  getWorkSummary: getWorkSummary,
   resolveStream: resolveStream,
   getImageHeaders: getImageHeaders,
   listContinueWatching: listContinueWatching,

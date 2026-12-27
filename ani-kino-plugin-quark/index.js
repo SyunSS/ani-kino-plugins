@@ -108,18 +108,18 @@ function quarkRequest(src, method, path, jsonBody) {
  * @param {object} src 播放源配置
  * @param {string} pdirFid 父目录 FID
  * @param {number} [size] 单页条数，默认 100
+ * @param {number} [page] 从 1 开始的页码
  * @returns {Array<object>}
  */
-function listDir(src, pdirFid, size) {
+function listDir(src, pdirFid, size, page, ascending) {
   const limit = size || 100
   const data = quarkRequest(
     src,
     'GET',
     '/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid=' +
       encodeURIComponent(pdirFid) +
-      '&_page=1&_size=' +
-      limit +
-      '&_fetch_total=1&_sort=file_type:asc,updated_at:desc',
+      '&_page=' + (page || 1) + '&_size=' + limit +
+      '&_fetch_total=1&_sort=file_type:asc,updated_at:' + (ascending ? 'asc' : 'desc'),
   )
   return Array.isArray(data.list) ? data.list : []
 }
@@ -248,7 +248,6 @@ function listHomeShelves(src) {
   const rootFid = getRootFid(src)
   const rootEntries = listDir(src, rootFid, 50)
   const shelves = []
-  const rootVideos = []
 
   for (let i = 0; i < rootEntries.length; i++) {
     const entry = rootEntries[i]
@@ -266,40 +265,108 @@ function listHomeShelves(src) {
           sourceId: src.id || '',
           title: String(entry.file_name || '网盘目录'),
           kind: 'library',
-          total: items.length,
           items: items,
         })
       }
-    } else if (isVideoFile(entry)) {
-      rootVideos.push(mapEntryToItem(src, entry, rootFid))
     }
   }
 
-  if (rootVideos.length > 0) {
-    shelves.unshift({
-      id: rootFid,
-      sourceId: src.id || '',
-      title: '夸克网盘视频',
-      kind: 'library',
-      total: rootVideos.length,
-      items: rootVideos,
-    })
-  }
+  // 根入口始终保留，首页未展示的目录可以从文件夹页继续浏览。
+  const rootPreview = rootEntries.filter(function (entry) {
+    return entry.dir || isVideoFile(entry)
+  }).slice(0, 24).map(function (entry) {
+    return mapEntryToItem(src, entry, rootFid)
+  })
+  shelves.unshift({
+    id: rootFid,
+    sourceId: src.id || '',
+    title: '夸克网盘',
+    kind: 'library',
+    items: rootPreview,
+  })
   return shelves
 }
 
 /**
- * 列出指定目录（书架）下的全部影视文件夹与视频文件。
+ * 返回当前目录的一页子目录及影片。按原始目录下标前进，以免过滤杂项后跳过目录。
  */
-function listShelfItems(src, shelfID) {
-  const entries = listDir(src, shelfID || getRootFid(src), 200)
-  const out = []
-  for (let i = 0; i < entries.length; i++) {
-    if (entries[i].dir || isVideoFile(entries[i])) {
-      out.push(mapEntryToItem(src, entries[i], shelfID))
+function browseShelfFolder(src, shelfID, folderID, start) {
+  const size = 50
+  const parent = folderID || shelfID || getRootFid(src)
+  const raw = listDir(src, parent, size, Math.floor(start / size) + 1)
+  const entries = []
+  for (const entry of raw) {
+    if (entry.dir) {
+      entries.push({ id: String(entry.fid), name: String(entry.file_name || ''), kind: 'folder' })
+    } else if (isVideoFile(entry)) {
+      const item = mapEntryToItem(src, entry, parent)
+      entries.push({ id: item.id, name: item.title, kind: 'item', posterUrl: item.posterUrl || '', item: item })
     }
   }
-  return out
+  return { folderId: parent, entries: entries, nextStart: raw.length === size ? start + size : 0 }
+}
+
+const shelfCursors = new Map()
+
+/**
+ * 网盘按文件分页，客户端增量过滤影视条目。只保留位置和少量已读作品页。
+ */
+function queryShelfPage(src, shelfID, ascending, start, filter) {
+  const size = 50
+  const folderId = shelfID || getRootFid(src)
+  const keyword = String((filter && filter.keyword) || '').trim().toLowerCase()
+  const key = JSON.stringify([src.id, folderId, ascending, keyword])
+  const now = Date.now()
+  let state = shelfCursors.get(key)
+  if (!state || (start === 0 && state.expiresAt <= now)) {
+    if (shelfCursors.size >= 16) shelfCursors.delete(shelfCursors.keys().next().value)
+    state = { cursors: new Map([[0, [1, 0]]]), pages: new Map(), pending: null, expiresAt: now + 60000 }
+    shelfCursors.set(key, state)
+  }
+  if (state.pages.has(start)) return state.pages.get(start)
+  const cursor = state.cursors.get(start)
+  if (!cursor) throw new Error('尚未定位到这页，请先浏览前一页')
+  let pending = state.pending
+  if (!pending || pending.start !== start) {
+    pending = { start: start, page: cursor[0], offset: cursor[1], items: [] }
+    state.pending = pending
+  }
+  let raw
+  let finished = false
+  // 单次请求最多检查四页原始目录。下次重试从扫描到的位置继续。
+  for (let reads = 0; reads < 4 && pending.items.length < size && !finished; reads++) {
+    raw = listDir(src, folderId, size, pending.page, ascending)
+    while (pending.offset < raw.length && pending.items.length < size) {
+      const entry = raw[pending.offset++]
+      const name = String(entry.file_name || '').toLowerCase()
+      if ((entry.dir || isVideoFile(entry)) && (!keyword || name.includes(keyword))) {
+        pending.items.push(mapEntryToItem(src, entry, folderId))
+      }
+    }
+    if (pending.offset === raw.length) {
+      finished = raw.length < size
+      pending.page++
+      pending.offset = 0
+    }
+  }
+  if (!finished && pending.items.length < size) throw new Error('当前目录待筛选文件较多，请继续读取下一批')
+  const end = start + pending.items.length
+  const result = { items: pending.items, total: finished ? end : 0, start: start, nextStart: finished ? 0 : end }
+  if (!finished) state.cursors.set(end, [pending.page, pending.offset])
+  if (state.pages.size >= 8) state.pages.delete(state.pages.keys().next().value)
+  state.pages.set(start, result)
+  state.pending = null
+  return result
+}
+
+/** 获取指定媒体库的当前页。 */
+function listShelfItemsPage(src, shelfID, ascending, start) {
+  return queryShelfPage(src, shelfID, ascending, start, {})
+}
+
+/** 旧宿主使用同一个有界入口。 */
+function listShelfItems(src, shelfID) {
+  return listShelfItemsPage(src, shelfID, false, 0).items
 }
 
 /**
@@ -312,13 +379,13 @@ function listItems(src) {
 /**
  * 调用夸克网盘全盘搜索接口，筛选视频文件与目录返回。
  */
-function searchItems(src, keyword) {
+function searchItems(src, keyword, limit) {
   const kw = String(keyword || '').trim()
   if (!kw) return []
   const data = quarkRequest(
     src,
     'GET',
-    '/1/clouddrive/file/search?pr=ucpro&fr=pc&q=' + encodeURIComponent(kw) + '&_page=1&_size=50',
+    '/1/clouddrive/file/search?pr=ucpro&fr=pc&q=' + encodeURIComponent(kw) + '&_page=1&_size=' + (limit || 50),
   )
   const list = Array.isArray(data.list) ? data.list : []
   const out = []
@@ -452,6 +519,9 @@ module.exports = {
   countItems: countItems,
   listHomeShelves: listHomeShelves,
   listShelfItems: listShelfItems,
+  listShelfItemsPage: listShelfItemsPage,
+  queryShelfPage: queryShelfPage,
+  browseShelfFolder: browseShelfFolder,
   listItems: listItems,
   searchItems: searchItems,
   getPlayDetail: getPlayDetail,
