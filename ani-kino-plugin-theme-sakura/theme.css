@@ -90,9 +90,10 @@
   box-shadow: 0 12px 30px rgba(236, 72, 153, 0.22) !important;
 }
 
-/* 海报卡片悬浮：樱粉紫光晕画框 */
-:root[data-plugin-theme="ani-kino-plugin-theme-sakura"] .poster-card:hover {
-  box-shadow: 0 0 0 2px rgba(244, 114, 182, 0.78), 0 16px 36px rgba(236, 72, 153, 0.3) !important;
+/* 海报卡片悬浮：贴合圆角海报的樱粉光晕画框 */
+:root[data-plugin-theme="ani-kino-plugin-theme-sakura"] .poster-card:hover .poster-frame {
+  border-color: rgba(244, 114, 182, 0.78) !important;
+  box-shadow: 0 0 0 1.5px rgba(244, 114, 182, 0.55), 0 14px 32px rgba(236, 72, 153, 0.3) !important;
 }
 
 /* 主按钮：樱粉 → 紫罗兰渐变 */

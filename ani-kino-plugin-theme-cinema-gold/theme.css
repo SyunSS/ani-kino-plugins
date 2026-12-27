@@ -101,9 +101,10 @@
   box-shadow: 0 10px 28px rgba(217, 148, 28, 0.18) !important;
 }
 
-/* 海报卡片悬浮：香槟金影院画框 */
-:root[data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] .poster-card:hover {
-  box-shadow: 0 0 0 2px rgba(245, 192, 78, 0.72), 0 16px 36px rgba(217, 138, 12, 0.28) !important;
+/* 海报卡片悬浮：贴合圆角海报的香槟金影院画框 */
+:root[data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] .poster-card:hover .poster-frame {
+  border-color: rgba(245, 192, 78, 0.72) !important;
+  box-shadow: 0 0 0 1.5px rgba(245, 192, 78, 0.55), 0 14px 32px rgba(217, 138, 12, 0.28) !important;
 }
 
 /* 主按钮：香槟金金属渐变 */

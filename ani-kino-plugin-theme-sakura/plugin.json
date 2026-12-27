@@ -1,7 +1,7 @@
 {
   "id": "ani-kino-plugin-theme-sakura",
   "name": "樱吹雪主题",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "minVersion": "0.1.0",
   "author": "wushuo894",
   "description": "二次元追番氛围的柔和樱粉主题，浅色通透粉白、深色夜樱靛紫，纯 CSS 变量即装即生效。",
