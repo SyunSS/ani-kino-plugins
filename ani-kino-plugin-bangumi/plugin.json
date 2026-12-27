@@ -1,0 +1,49 @@
+{
+  "id": "ani-kino-plugin-bangumi",
+  "name": "Bangumi 番组计划",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "接入 Bangumi（番组计划）官方 v0 API 进行动漫与三次元影视刮削，国内直连免 API Key，支持精准中文译名、角色声优与全集标题简介。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "scraper",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "permissions": [
+    "http"
+  ],
+  "tags": [
+    "刮削",
+    "动漫",
+    "官方"
+  ],
+  "params": {
+    "fields": [
+      {
+        "key": "accessToken",
+        "label": "Bangumi Access Token（可选）",
+        "type": "password",
+        "required": false,
+        "placeholder": "留空可直接免登录刮削公开条目",
+        "description": "填写个人 Access Token 后可提高请求配额并支持受限条目检索"
+      },
+      {
+        "key": "apiBase",
+        "label": "自定义 API 地址（可选）",
+        "type": "url",
+        "required": false,
+        "default": "https://api.bgm.tv",
+        "placeholder": "https://api.bgm.tv",
+        "description": "默认直连官方接口 https://api.bgm.tv，如需反代可自定义"
+      },
+      {
+        "key": "preferOriginalTitle",
+        "label": "主标题优先使用日文/原名",
+        "type": "switch",
+        "required": false,
+        "default": "false",
+        "description": "开启后优先使用条目原名作为主标题，关闭则优先使用中文译名"
+      }
+    ]
+  }
+}
