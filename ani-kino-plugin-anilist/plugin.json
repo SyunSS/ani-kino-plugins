@@ -1,0 +1,46 @@
+{
+  "id": "ani-kino-plugin-anilist",
+  "name": "AniList",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "接入 AniList 官方 GraphQL API，免 API Key 开箱即用，提供动漫与剧场版元数据、高清横幅剧照（Banner）、角色声优与评分。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "scraper",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "permissions": [
+    "http"
+  ],
+  "tags": [
+    "刮削",
+    "动漫",
+    "官方"
+  ],
+  "params": {
+    "fields": [
+      {
+        "key": "titleLanguage",
+        "label": "主标题偏好",
+        "type": "select",
+        "required": false,
+        "default": "native",
+        "options": [
+          "native",
+          "romaji",
+          "english"
+        ],
+        "description": "native 为日文原名，romaji 为罗马音，english 为英文译名"
+      },
+      {
+        "key": "apiUrl",
+        "label": "自定义 GraphQL 地址（可选）",
+        "type": "url",
+        "required": false,
+        "default": "https://graphql.anilist.co",
+        "placeholder": "https://graphql.anilist.co",
+        "description": "默认使用官方接口 https://graphql.anilist.co"
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="tvdb-bg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22C55E" />
+      <stop offset="100%" stop-color="#15803D" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#tvdb-bg)" />
+  <rect x="11" y="15" width="42" height="34" rx="8" fill="#FFFFFF" fill-opacity="0.16" stroke="#FFFFFF" stroke-width="2.4" />
+  <path d="M18 26H27M22.5 26V38" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" />
+  <path d="M29.5 26L33.2 38L37 26" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M40.5 26H44C46.5 26 48 28 48 32C48 36 46.5 38 44 38H40.5V26Z" stroke="#FFFFFF" stroke-width="2.6" stroke-linejoin="round" />
+</svg>

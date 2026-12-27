@@ -1,0 +1,46 @@
+{
+  "id": "ani-kino-plugin-mal",
+  "name": "MyAnimeList (Jikan)",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "通过 Jikan v4 官方公开接口接入 MyAnimeList，免 API Key 开箱即用，提供权威社区评分、日/英标题、声优表与分集标题。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "scraper",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "permissions": [
+    "http"
+  ],
+  "tags": [
+    "刮削",
+    "动漫",
+    "官方"
+  ],
+  "params": {
+    "fields": [
+      {
+        "key": "titleLanguage",
+        "label": "主标题偏好",
+        "type": "select",
+        "required": false,
+        "default": "default",
+        "options": [
+          "default",
+          "japanese",
+          "english"
+        ],
+        "description": "default 为 MAL 标准罗马音标题，japanese 为日文原名，english 为英文译名"
+      },
+      {
+        "key": "apiBase",
+        "label": "自定义 Jikan API 地址（可选）",
+        "type": "url",
+        "required": false,
+        "default": "https://api.jikan.moe/v4",
+        "placeholder": "https://api.jikan.moe/v4",
+        "description": "默认使用公共接口 https://api.jikan.moe/v4"
+      }
+    ]
+  }
+}

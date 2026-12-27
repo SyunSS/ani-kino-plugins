@@ -1,0 +1,33 @@
+{
+  "id": "ani-kino-plugin-tvmaze",
+  "name": "TVmaze",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "接入 TVmaze 官方公开 API，免 API Key 开箱即用，专注欧美剧、英剧与综艺元数据、全部分集简介及高清单集剧照。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "scraper",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "permissions": [
+    "http"
+  ],
+  "tags": [
+    "刮削",
+    "剧集",
+    "官方"
+  ],
+  "params": {
+    "fields": [
+      {
+        "key": "apiBase",
+        "label": "自定义 API 地址（可选）",
+        "type": "url",
+        "required": false,
+        "default": "https://api.tvmaze.com",
+        "placeholder": "https://api.tvmaze.com",
+        "description": "默认使用官方接口 https://api.tvmaze.com"
+      }
+    ]
+  }
+}

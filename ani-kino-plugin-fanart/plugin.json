@@ -1,0 +1,57 @@
+{
+  "id": "ani-kino-plugin-fanart",
+  "name": "Fanart.tv",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "接入 Fanart.tv 官方 v3 API，专精拉取高清无字 ClearLogo、高分辨率背景剧照（Fanart）与精致海报，适合配合仅更新图片或高质量封面美化。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "scraper",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "permissions": [
+    "http"
+  ],
+  "tags": [
+    "刮削",
+    "艺术图",
+    "官方"
+  ],
+  "params": {
+    "fields": [
+      {
+        "key": "apiKey",
+        "label": "Fanart.tv API Key",
+        "type": "password",
+        "required": true,
+        "placeholder": "填写 Fanart.tv Project API Key",
+        "description": "在 fanart.tv 开发者页面免费申请的 API Key"
+      },
+      {
+        "key": "clientKey",
+        "label": "Personal Client Key（可选）",
+        "type": "password",
+        "required": false,
+        "placeholder": "可选填个人 Client Key 获取最新入库艺术图",
+        "description": "填写个人 Client Key 可缩短新艺术图同步延迟"
+      },
+      {
+        "key": "tmdbApiKey",
+        "label": "辅助搜索 TMDB Key（可选）",
+        "type": "password",
+        "required": false,
+        "placeholder": "留空则按 TMDB/TVDB ID 直接匹配",
+        "description": "Fanart.tv 无片名搜索接口；填写后可按片名搜索并自动映射 TMDB / TVDB ID"
+      },
+      {
+        "key": "apiBase",
+        "label": "自定义 API 地址（可选）",
+        "type": "url",
+        "required": false,
+        "default": "https://webservice.fanart.tv/v3",
+        "placeholder": "https://webservice.fanart.tv/v3",
+        "description": "默认使用官方接口 https://webservice.fanart.tv/v3"
+      }
+    ]
+  }
+}
