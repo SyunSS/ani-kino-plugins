@@ -638,7 +638,7 @@ function listContinueWatching(src, limit) {
       durationSec: dur,
       progressPct: pct,
       completed: Boolean(ud.Played || pct >= 90),
-      updatedAt: Date.now() - i * 1000,
+      updatedAt: Date.parse(ud.LastPlayedDate || '') || 0,
     })
   }
   return out
@@ -656,14 +656,27 @@ function setFavorite(src, itemID, favorite) {
 }
 
 /**
+ * 读取单集真实的用户进度，用于判断延迟补传是否会覆盖其他设备的操作。
+ */
+function getPlaybackBookmark(src, _itemID, epID) {
+  const item = authedRequest(src, 'GET', '/Users/{userId}/Items/' + encodeURIComponent(epID) + '?Fields=UserData')
+  const data = item && item.UserData
+  if (!data) return null
+  const positionSec = ticksToSec(data.PlaybackPositionTicks)
+  const updatedAt = Date.parse(data.LastPlayedDate || '') || 0
+  if (!updatedAt && (positionSec > 0 || data.Played)) return null
+  return { positionSec: positionSec, played: Boolean(data.Played), updatedAt: updatedAt }
+}
+
+/**
  * 播放中周期向极影视服务端上报播放进度。
  */
-function reportProgress(src, epID, posSec) {
+function reportProgress(src, epID, posSec, _durSec, _completed, state) {
   authedRequest(src, 'POST', '/Sessions/Playing/Progress', {
     json: {
       ItemId: epID,
       PositionTicks: secToTicks(posSec),
-      IsPaused: false,
+      IsPaused: state === 'paused',
     },
   })
 }
@@ -706,6 +719,7 @@ module.exports = {
   listContinueWatching: listContinueWatching,
   listWatchHistory: listContinueWatching,
   setFavorite: setFavorite,
+  getPlaybackBookmark: getPlaybackBookmark,
   reportProgress: reportProgress,
   reportStopped: reportStopped,
   setPlayed: setPlayed,

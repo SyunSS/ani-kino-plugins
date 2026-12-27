@@ -597,10 +597,35 @@ function listContinueWatching(src, limit) {
       durationSec: dur,
       progressPct: pct,
       completed: Boolean(r.watched || pct >= 90),
-      updatedAt: Number(r.update_time || r.updated_at || Date.now()) || Date.now(),
+      updatedAt: playbackRecordTime(r),
     })
   }
   return out
+}
+
+/** 将飞牛播放记录中的秒、毫秒或日期字符串转换为真实的服务端时间。 */
+function playbackRecordTime(record) {
+  const rawTime = record.update_time || record.updated_at
+  const numeric = Number(rawTime)
+  return numeric > 0
+    ? Math.floor(numeric < 10000000000 ? numeric * 1000 : numeric)
+    : Date.parse(rawTime || '') || 0
+}
+
+/**
+ * 读取单集记录用于比对，保留没有真实服务器时间的记录供本机续播。
+ */
+function getPlaybackBookmark(src, _itemID, epID) {
+  const rows = extractArray(authedRequest(src, 'GET', ENDPOINTS.playList))
+  const record = rows.find(function (row) { return String(row.episode_guid || row.guid || '') === epID })
+  if (!record) return null
+  const updatedAt = playbackRecordTime(record)
+  if (!updatedAt) return null
+  return {
+    positionSec: Number(record.ts || record.position || 0) || 0,
+    played: Boolean(record.watched),
+    updatedAt: updatedAt,
+  }
 }
 
 /**
@@ -650,6 +675,7 @@ module.exports = {
   getImageHeaders: getImageHeaders,
   listContinueWatching: listContinueWatching,
   listWatchHistory: listContinueWatching,
+  getPlaybackBookmark: getPlaybackBookmark,
   reportProgress: reportProgress,
   reportStopped: reportStopped,
   setPlayed: setPlayed,
