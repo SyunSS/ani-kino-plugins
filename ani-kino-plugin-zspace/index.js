@@ -12,7 +12,7 @@
 
 const CLIENT_NAME = 'AniKino'
 const DEVICE_NAME = 'AniKino Desktop'
-const CLIENT_VERSION = '1.0.0'
+const CLIENT_VERSION = '1.0.1'
 
 /**
  * 规范化极影视媒体库服务地址，去除末尾多余斜杠。
