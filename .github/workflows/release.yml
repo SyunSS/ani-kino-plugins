@@ -25,7 +25,33 @@ jobs:
         run: node scripts/pack.mjs
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*.akpkg
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(./dist/*.akpkg)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "未找到可发布的 .akpkg 插件包"
+            exit 1
+          fi
+
+          # 优先使用 push 触发的 tag；手动 workflow_dispatch 时自动取所有插件中的最高版本号作为 vX.Y.Z
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && -n "${GITHUB_REF_NAME:-}" ]]; then
+            tag="${GITHUB_REF_NAME}"
+          else
+            max_ver=$(for pkg in "${files[@]}"; do
+              unzip -p "$pkg" plugin.json | jq -r '.version // empty'
+            done | sort -V | tail -n 1)
+            if [ -z "$max_ver" ]; then
+              max_ver="1.0.0"
+            fi
+            tag="v${max_ver#v}"
+          fi
+
+          echo "发布 Release Tag: $tag（共 ${#files[@]} 个插件包）"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${files[@]}" --clobber
+          else
+            gh release create "$tag" "${files[@]}" --title "$tag" --generate-notes --latest
+          fi
