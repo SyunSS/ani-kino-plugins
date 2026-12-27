@@ -8,6 +8,10 @@ AniKino 官方插件源码与打包发布仓库。所有插件均打包为标准
 | :--- | :--- | :--- | :--- |
 | `ani-kino-plugin-fnos` | 飞牛影视 (fnOS) | `source` | 接入飞牛私有云影视库，支持书架、搜索、详情、原画直链播放、离线下载与进度同步 |
 | `ani-kino-plugin-zspace` | 极空间 (极影视) | `source` | 接入极空间「极影视」媒体库服务（Emby 兼容协议），免重复刮削，支持原画直连、收藏与进度同步 |
+| `ani-kino-plugin-iptv` | IPTV 直播源 | `source` | 订阅 M3U / M3U8 与 TXT 电视直播源，自动分组书架、合并多线路并硬解播放 |
+| `ani-kino-plugin-quark` | 夸克网盘直连 | `source` | 免部署挂载夸克网盘影视目录，支持原画直链、剧集分集、外挂字幕与离线下载 |
+| `ani-kino-plugin-theme-cinema-gold` | 黑金影院主题 | `theme` | 黑曜石与香槟金私人影院主题（纯 CSS 变量，深浅色自适应） |
+| `ani-kino-plugin-theme-sakura` | 樱吹雪主题 | `theme` | 二次元柔和樱粉主题（纯 CSS 变量，深浅色自适应） |
 
 ## 本地打包
 

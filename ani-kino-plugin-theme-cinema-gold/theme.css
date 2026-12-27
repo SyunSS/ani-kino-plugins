@@ -1,0 +1,50 @@
+/**
+ * AniKino 官方主题插件：黑金影院 (Cinema Gold)
+ * 同时适配浅色与深色模式，仅覆盖 CSS 自定义属性。
+ */
+
+:root {
+  --bg-canvas: #f8f5ef;
+  --bg-surface: rgba(255, 252, 246, 0.78);
+  --bg-settings-surface: rgba(255, 251, 243, 0.58);
+  --bg-surface-strong: rgba(255, 253, 249, 0.94);
+  --bg-sidebar: rgba(250, 246, 238, 0.74);
+  --bg-glass-pill: rgba(255, 252, 245, 0.68);
+  --bg-capsule: rgba(255, 251, 243, 0.62);
+  --bg-nav-active: linear-gradient(135deg, rgba(217, 119, 6, 0.16), rgba(245, 158, 11, 0.1));
+
+  --ink-primary: #1c1917;
+  --ink-secondary: #57534e;
+  --ink-muted: #8a8177;
+
+  --border-subtle: rgba(120, 83, 30, 0.1);
+  --border-strong: rgba(180, 120, 35, 0.24);
+
+  --accent: #b45309;
+  --accent-primary: #b45309;
+  --accent-soft: rgba(217, 119, 6, 0.14);
+  --accent-border: rgba(217, 119, 6, 0.36);
+}
+
+:root[data-appearance="dark"] {
+  --bg-canvas: #0a0908;
+  --bg-surface: rgba(24, 21, 18, 0.74);
+  --bg-settings-surface: rgba(22, 19, 16, 0.52);
+  --bg-surface-strong: rgba(28, 24, 20, 0.94);
+  --bg-sidebar: rgba(15, 13, 11, 0.72);
+  --bg-glass-pill: rgba(24, 20, 17, 0.64);
+  --bg-capsule: rgba(20, 17, 14, 0.54);
+  --bg-nav-active: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.12));
+
+  --ink-primary: #f7f3eb;
+  --ink-secondary: #cdc2b2;
+  --ink-muted: #938777;
+
+  --border-subtle: rgba(245, 196, 105, 0.1);
+  --border-strong: rgba(245, 196, 105, 0.24);
+
+  --accent: #f5b942;
+  --accent-primary: #f5b942;
+  --accent-soft: rgba(245, 185, 66, 0.18);
+  --accent-border: rgba(245, 185, 66, 0.4);
+}

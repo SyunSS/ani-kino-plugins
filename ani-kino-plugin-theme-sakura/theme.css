@@ -1,0 +1,50 @@
+/**
+ * AniKino 官方主题插件：樱吹雪 (Sakura)
+ * 浅色为柔和樱雾粉白，深色为夜樱深靛紫，纯 CSS 变量覆盖。
+ */
+
+:root {
+  --bg-canvas: #fdf5f8;
+  --bg-surface: rgba(255, 250, 252, 0.78);
+  --bg-settings-surface: rgba(255, 248, 251, 0.58);
+  --bg-surface-strong: rgba(255, 252, 253, 0.94);
+  --bg-sidebar: rgba(253, 244, 248, 0.76);
+  --bg-glass-pill: rgba(255, 250, 252, 0.68);
+  --bg-capsule: rgba(255, 248, 251, 0.62);
+  --bg-nav-active: linear-gradient(135deg, rgba(236, 72, 153, 0.16), rgba(244, 114, 182, 0.1));
+
+  --ink-primary: #271522;
+  --ink-secondary: #684b5d;
+  --ink-muted: #987a8c;
+
+  --border-subtle: rgba(190, 24, 93, 0.09);
+  --border-strong: rgba(219, 39, 119, 0.22);
+
+  --accent: #db2777;
+  --accent-primary: #db2777;
+  --accent-soft: rgba(236, 72, 153, 0.14);
+  --accent-border: rgba(236, 72, 153, 0.36);
+}
+
+:root[data-appearance="dark"] {
+  --bg-canvas: #120d16;
+  --bg-surface: rgba(30, 22, 37, 0.72);
+  --bg-settings-surface: rgba(26, 19, 33, 0.52);
+  --bg-surface-strong: rgba(34, 25, 42, 0.94);
+  --bg-sidebar: rgba(20, 14, 26, 0.72);
+  --bg-glass-pill: rgba(30, 22, 38, 0.62);
+  --bg-capsule: rgba(25, 18, 32, 0.52);
+  --bg-nav-active: linear-gradient(135deg, rgba(244, 114, 182, 0.22), rgba(192, 132, 252, 0.14));
+
+  --ink-primary: #faf1f6;
+  --ink-secondary: #d4bfd0;
+  --ink-muted: #9b8498;
+
+  --border-subtle: rgba(244, 114, 182, 0.11);
+  --border-strong: rgba(244, 114, 182, 0.24);
+
+  --accent: #f472b6;
+  --accent-primary: #f472b6;
+  --accent-soft: rgba(244, 114, 182, 0.18);
+  --accent-border: rgba(244, 114, 182, 0.4);
+}

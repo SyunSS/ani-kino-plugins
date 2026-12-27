@@ -1,0 +1,13 @@
+{
+  "id": "ani-kino-plugin-theme-cinema-gold",
+  "name": "黑金影院主题",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "私人影院风格的黑曜石与香槟金主题，深色沉浸尊贵、浅色温润典雅，纯 CSS 变量零脚本开销。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "theme",
+  "style": "theme.css",
+  "icon": "icon.svg",
+  "tags": ["主题", "官方"]
+}
