@@ -1,0 +1,43 @@
+{
+  "id": "ani-kino-plugin-sub-subdl",
+  "name": "SubDL 字幕",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "接入 SubDL 官方 REST API，覆盖欧美电影与剧集多语种字幕，支持按片名与季集检索中英字幕。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "subtitle",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "permissions": ["http"],
+  "tags": ["字幕", "官方"],
+  "params": {
+    "fields": [
+      {
+        "key": "apiKey",
+        "label": "SubDL API Key",
+        "type": "password",
+        "required": true,
+        "placeholder": "填写 subdl.com 免费 API Key",
+        "description": "在 subdl.com 注册后于 API 页面获取"
+      },
+      {
+        "key": "languages",
+        "label": "检索语言（可选）",
+        "type": "text",
+        "required": false,
+        "default": "ZH,EN",
+        "placeholder": "ZH,EN,JA",
+        "description": "逗号分隔的大写语言代码"
+      },
+      {
+        "key": "apiBase",
+        "label": "自定义 API 地址（可选）",
+        "type": "url",
+        "required": false,
+        "default": "https://api.subdl.com/api/v1",
+        "placeholder": "https://api.subdl.com/api/v1"
+      }
+    ]
+  }
+}

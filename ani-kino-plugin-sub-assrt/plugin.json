@@ -1,0 +1,39 @@
+{
+  "id": "ani-kino-plugin-sub-assrt",
+  "name": "Assrt 伪射手字幕",
+  "version": "1.0.0",
+  "minVersion": "0.1.0",
+  "author": "wushuo894",
+  "description": "接入 Assrt（伪射手）官方 v1 API，国内直连，覆盖丰富的中文电影、美剧与番剧 ASS/SRT 外挂字幕。",
+  "homepage": "https://github.com/wushuo894/ani-kino-plugins",
+  "type": "subtitle",
+  "entry": "index.js",
+  "icon": "icon.svg",
+  "permissions": [
+    "http"
+  ],
+  "tags": [
+    "字幕",
+    "官方"
+  ],
+  "params": {
+    "fields": [
+      {
+        "key": "token",
+        "label": "Assrt Token",
+        "type": "password",
+        "required": true,
+        "placeholder": "填写 assrt.net 个人 API Token",
+        "description": "在 assrt.net 免费注册并在用户中心获取 API Token"
+      },
+      {
+        "key": "apiBase",
+        "label": "自定义 API 地址（可选）",
+        "type": "url",
+        "required": false,
+        "default": "https://api.assrt.net/v1",
+        "placeholder": "https://api.assrt.net/v1"
+      }
+    ]
+  }
+}
