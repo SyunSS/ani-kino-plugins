@@ -26,7 +26,6 @@
   --accent-border: rgba(217, 138, 12, 0.48);
 }
 
-:root[data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] body,
 :root[data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] .app-shell {
   background:
     radial-gradient(ellipse 75% 58% at 12% -5%, rgba(245, 185, 66, 0.24), transparent 60%),
@@ -64,7 +63,6 @@
   --accent-border: rgba(245, 192, 78, 0.52);
 }
 
-:root[data-appearance="dark"][data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] body,
 :root[data-appearance="dark"][data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] .app-shell {
   background:
     radial-gradient(ellipse 72% 55% at 14% -4%, rgba(245, 192, 78, 0.2), transparent 58%),
