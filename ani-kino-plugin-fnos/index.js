@@ -162,22 +162,22 @@ function login(src) {
 }
 
 /**
- * 获取可用 Token：优先复用源持久化 Token 与 KV 缓存，缺失或强制刷新时重新登录。
+ * 获取可用 Token：优先使用插件最近登录取得的 Token，再回退到源配置。
  * @param {object} src 播放源配置
  * @param {boolean} forceRefresh 是否强制重新登录
  * @returns {string}
  */
 function ensureToken(src, forceRefresh) {
   if (!forceRefresh) {
-    if (src && src.token) return src.token
     const cached = anikino.kv.get(tokenCacheKey(src))
     if (cached) return cached
+    if (src && src.token) return src.token
   }
   return login(src)
 }
 
 /**
- * 发起带鉴权的飞牛 API 请求；遇到 401 或业务失效码（10001）时自动重登并重试一次。
+ * 发起带鉴权的飞牛 API 请求；会话校验失败时使用账号密码重新登录一次。
  * @param {object} src 播放源配置
  * @param {string} method HTTP 方法
  * @param {string} path 接口路径
@@ -187,7 +187,9 @@ function ensureToken(src, forceRefresh) {
 function authedRequest(src, method, path, opts) {
   let token = ensureToken(src, false)
   let res = doRequest(src, method, path, Object.assign({}, opts, { token: token }))
-  if (res.status === 401 || (res.data && (res.data.code === 401 || res.data.code === 10001))) {
+  const errorMessage = String((res.data && (res.data.msg || res.data.message)) || '').trim().toLowerCase()
+  if (res.status === 401 || (res.data && (res.data.code === 401 || res.data.code === 10001)) ||
+      errorMessage === 'invalid sign') {
     token = ensureToken(src, true)
     res = doRequest(src, method, path, Object.assign({}, opts, { token: token }))
   }
@@ -345,12 +347,15 @@ function extractArray(data) {
 // ==================== 导出标准 AniKino 媒体源插件钩子 ====================
 
 /**
- * 校验连接并执行登录认证，返回附带 Token 的最新源配置。
+ * 登录后验证首页用到的媒体库与首个作品页，避免单凭拿到 Token 就报告成功。
  */
 function testConnection(src) {
-  const token = login(src)
+  login(src)
+  const libraries = extractArray(authedRequest(src, 'GET', ENDPOINTS.mdbList))
+  const first = libraries.find(lib => lib && (lib.guid || lib.id))
+  if (first) listHomeShelfItems(src, String(first.guid || first.id), 1)
   return Object.assign({}, src, {
-    token: token,
+    token: ensureToken(src, false),
     online: true,
   })
 }
@@ -375,6 +380,19 @@ function countItems(src) {
   return total
 }
 
+/** 读取首页书架的第一页，连接测试也使用相同的请求参数。 */
+function listHomeShelfItems(src, libId, pageSize) {
+  return authedRequest(src, 'POST', ENDPOINTS.itemList, {
+    json: {
+      ancestor_guid: libId,
+      page: 1,
+      page_size: pageSize,
+      sort_column: 'create_time',
+      sort_type: 'DESC',
+    },
+  })
+}
+
 /**
  * 拉取首页分类书架（每个飞牛媒体库映射为一个书架，展示最新入库的前 24 部作品）。
  */
@@ -386,15 +404,7 @@ function listHomeShelves(src) {
     const lib = libs[i]
     const libId = String(lib.guid || lib.id || '')
     if (!libId) continue
-    const itemsData = authedRequest(src, 'POST', ENDPOINTS.itemList, {
-      json: {
-        ancestor_guid: libId,
-        page: 1,
-        page_size: 24,
-        sort_column: 'create_time',
-        sort_type: 'DESC',
-      },
-    })
+    const itemsData = listHomeShelfItems(src, libId, 24)
     const rawItems = extractArray(itemsData)
     shelves.push({
       id: libId,
