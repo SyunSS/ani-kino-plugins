@@ -16,7 +16,7 @@ AniKino 官方插件源码与打包发布仓库。所有插件均打包为标准
 ## 本地打包
 
 ```bash
-node scripts/pack.mjs
+pnpm build
 ```
 
 生成的 `.akpkg` 文件位于 `dist/` 目录，可直接在 AniKino「设置 → 插件与商店 → 导入 .akpkg」中导入测试。

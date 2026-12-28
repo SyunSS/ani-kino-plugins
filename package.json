@@ -1,0 +1,7 @@
+{
+  "name": "ani-kino-plugins",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/pack.mjs"
+  }
+}
