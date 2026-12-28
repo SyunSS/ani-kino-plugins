@@ -23,7 +23,8 @@ for (const entry of entries) {
   const outFile = join(distDir, `${id}.akpkg`)
 
   // 打包为标准 ZIP 容器并以 .akpkg 命名，确保 plugin.json 位于归档根目录
-  execFileSync('zip', ['-r', '-q', outFile, '.'], { cwd: pluginDir })
+  // 宿主运行时生成的缓存和配置可能含有登录凭据，发布包只包含插件资源。
+  execFileSync('zip', ['-r', '-q', outFile, '.', '-x', '.kv.json', '.config.json'], { cwd: pluginDir })
   console.log(`已打包: ${id}.akpkg (v${manifest.version})`)
   packed++
 }

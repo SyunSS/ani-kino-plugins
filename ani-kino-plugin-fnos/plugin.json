@@ -34,7 +34,7 @@
         "label": "飞牛影视地址",
         "type": "url",
         "required": true,
-        "placeholder": "http://192.168.1.10:5666"
+        "placeholder": "http://192.168.1.10:8005"
       },
       {
         "key": "username",
@@ -52,7 +52,7 @@
       },
       {
         "key": "appName",
-        "label": "影视应用路径前缀",
+        "label": "旧版原生接口路径前缀",
         "type": "text",
         "required": false,
         "default": "v",

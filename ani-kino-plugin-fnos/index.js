@@ -14,19 +14,24 @@
 // 飞牛影视 API 端点映射表（相对于 <url>/<appName> 根路径）
 const ENDPOINTS = {
   login: '/api/v1/login',              // 账号密码登录获取 Token
-  mdbList: '/api/v1/mdb/list',         // 获取全部媒体库（书架）列表
+  mediaDbList: '/api/v1/mediadb/list', // 读取当前用户可见的媒体库
+  legacyMdbList: '/api/v1/mdb/list',   // 旧版媒体库接口
+  mediaDbSum: '/api/v1/mediadb/sum',  // 读取媒体库作品计数
   itemList: '/api/v1/item/list',       // 分页获取媒体库下或全库作品列表
   itemDetail: '/api/v1/item',          // 获取单部作品详情（/{guid}）
   seasonList: '/api/v1/season/list',   // 获取剧集分季列表（/{guid}）
   episodeList: '/api/v1/episode/list', // 获取指定季的分集列表（/{seasonGuid}）
-  playInfo: '/api/v1/play/info',       // 解析播放直链与外挂字幕
-  streamList: '/api/v1/stream/list',   // 媒体流信息列表（预留）
+  playInfo: '/api/v1/play/info',       // 根据作品或单集取得媒体 GUID
+  stream: '/api/v1/stream',           // 获取媒体流和外挂字幕元数据
   playList: '/api/v1/play/list',       // 获取继续观看 / 最近播放记录
   playRecord: '/api/v1/play/record',   // 上报播放进度与完成状态
   itemWatched: '/api/v1/item/watched', // 手动标记作品或单集已看/未看
-  search: '/api/v1/search',            // 关键字全库搜索
+  search: '/api/v1/search/list',      // 关键字全库搜索
+  legacySearch: '/api/v1/search',     // 旧版搜索接口
   image: '/api/v1/sys/img',            // 海报/剧照相对路径前缀
-  directVideo: '/api/v1/media/direct', // 原画视频直链兜底前缀
+  mediaRange: '/api/v1/media/range',  // 按媒体 GUID 读取原画
+  directVideo: '/api/v1/media/direct', // 旧版原画路径
+  subtitleDownload: '/api/v1/subtitle/dl',
 }
 
 /**
@@ -181,18 +186,29 @@ function ensureToken(src, forceRefresh) {
  * @param {object} src 播放源配置
  * @param {string} method HTTP 方法
  * @param {string} path 接口路径
- * @param {object} [opts] 请求参数
+ * @param {object} [opts] 请求参数；allowMissing 允许不存在的可选接口返回 undefined
+ * @param {string} [fallbackPath] 主接口返回 HTTP 404 时使用的兼容路径
  * @returns {any} 解包后的 data 字段或完整响应对象
  */
-function authedRequest(src, method, path, opts) {
+function authedRequest(src, method, path, opts, fallbackPath) {
   let token = ensureToken(src, false)
-  let res = doRequest(src, method, path, Object.assign({}, opts, { token: token }))
+  const request = () => {
+    const requestOpts = Object.assign({}, opts, { token: token })
+    const res = doRequest(src, method, path, requestOpts)
+    if (res.status !== 404 || !fallbackPath) return res
+    // 仅在接口不存在时回退，保留服务端返回的鉴权错误。
+    path = fallbackPath
+    fallbackPath = ''
+    return doRequest(src, method, path, requestOpts)
+  }
+  let res = request()
   const errorMessage = String((res.data && (res.data.msg || res.data.message)) || '').trim().toLowerCase()
   if (res.status === 401 || (res.data && (res.data.code === 401 || res.data.code === 10001)) ||
       errorMessage === 'invalid sign') {
     token = ensureToken(src, true)
-    res = doRequest(src, method, path, Object.assign({}, opts, { token: token }))
+    res = request()
   }
+  if (res.status === 404 && opts && opts.allowMissing) return undefined
   if (res.status >= 400) {
     const msg = (res.data && (res.data.msg || res.data.message)) || ('HTTP ' + res.status)
     anikino.http.failStatus(res.status, '飞牛接口请求失败：' + msg)
@@ -201,6 +217,11 @@ function authedRequest(src, method, path, opts) {
     throw new Error('飞牛接口返回错误：' + (res.data.msg || res.data.message || res.data.code))
   }
   return res.data && res.data.data !== undefined ? res.data.data : res.data
+}
+
+/** 连接测试、作品计数和首页共用当前用户的媒体库列表。 */
+function listMediaDatabases(src) {
+  return extractArray(authedRequest(src, 'GET', ENDPOINTS.mediaDbList, undefined, ENDPOINTS.legacyMdbList))
 }
 
 /**
@@ -351,7 +372,7 @@ function extractArray(data) {
  */
 function testConnection(src) {
   login(src)
-  const libraries = extractArray(authedRequest(src, 'GET', ENDPOINTS.mdbList))
+  const libraries = listMediaDatabases(src)
   const first = libraries.find(lib => lib && (lib.guid || lib.id))
   if (first) listHomeShelfItems(src, String(first.guid || first.id), 1)
   return Object.assign({}, src, {
@@ -368,11 +389,18 @@ function isOnline(src) {
 }
 
 /**
- * 汇总各飞牛媒体库的作品总数（供播放源卡片展示计数）。
+ * 优先读取专用计数接口，旧固件从媒体库列表累加。
  */
 function countItems(src) {
-  const mdbData = authedRequest(src, 'GET', ENDPOINTS.mdbList)
-  const libs = extractArray(mdbData)
+  const counts = authedRequest(src, 'GET', ENDPOINTS.mediaDbSum, { allowMissing: true })
+  if (counts && typeof counts === 'object' && !Array.isArray(counts)) {
+    // 接口按类别返回计数。若同时给出总数，直接采用总数避免重复计算。
+    if (typeof counts.total === 'number') return counts.total
+    return Object.keys(counts).reduce(function (total, key) {
+      return typeof counts[key] === 'number' ? total + counts[key] : total
+    }, 0)
+  }
+  const libs = listMediaDatabases(src)
   let total = 0
   for (let i = 0; i < libs.length; i++) {
     total += Number(libs[i].count || libs[i].total || 0) || 0
@@ -397,8 +425,7 @@ function listHomeShelfItems(src, libId, pageSize) {
  * 拉取首页分类书架（每个飞牛媒体库映射为一个书架，展示最新入库的前 24 部作品）。
  */
 function listHomeShelves(src) {
-  const mdbData = authedRequest(src, 'GET', ENDPOINTS.mdbList)
-  const libs = extractArray(mdbData)
+  const libs = listMediaDatabases(src)
   const shelves = []
   for (let i = 0; i < libs.length; i++) {
     const lib = libs[i]
@@ -468,8 +495,10 @@ function queryShelfPage(src, shelfID, ascending, start, filter, session) {
  */
 function searchItems(src, keyword, limit) {
   const size = limit > 0 ? limit : 0
-  const path = ENDPOINTS.search + '?keyword=' + encodeURIComponent(keyword || '') + (size ? '&limit=' + size : '')
-  const data = authedRequest(src, 'GET', path)
+  const query = encodeURIComponent(keyword || '')
+  const legacyPath = ENDPOINTS.legacySearch + '?keyword=' + query + (size ? '&limit=' + size : '')
+  // 新接口只接收 q，宿主要求的结果上限在本地应用。
+  const data = authedRequest(src, 'GET', ENDPOINTS.search + '?q=' + query, undefined, legacyPath)
   const rows = extractArray(data)
   return (size ? rows.slice(0, size) : rows).map(function (it) {
     return mapMediaItem(src, it, '')
@@ -540,57 +569,67 @@ function getPlayDetail(src, itemID) {
   }
 }
 
-/**
- * 起播或离线下载前按需解析实时原画直链、鉴权请求头与外挂字幕列表（兼容 .strm 302 直链）。
- */
+/** 将带应用前缀或相对应用根路径的播放资源地址转换为完整 URL。 */
+function resolveMediaURL(base, path) {
+  if (/^https?:\/\//i.test(path)) return path
+  const appPath = base.replace(/^https?:\/\/[^/]+/i, '')
+  if (appPath && path.startsWith(appPath + '/')) return base.slice(0, -appPath.length) + path
+  return base + (path.startsWith('/') ? '' : '/') + path
+}
+
+/** 查询原画媒体的外挂字幕等流信息，兼容未提供此接口的旧固件。 */
+function getMediaStreams(src, mediaGuid) {
+  return authedRequest(src, 'POST', ENDPOINTS.stream, {
+    allowMissing: true,
+    json: {
+      media_guid: mediaGuid,
+      level: 1,
+      header: { 'User-Agent': ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'] },
+      ip: anikino.crypto.md5(String(src.username || 'video').trim()),
+      nonce: String(Math.floor(100000 + Math.random() * 900000)),
+    },
+  })
+}
+
+/** 为起播和离线下载解析原画地址、请求头和可下载的外挂字幕。 */
 function resolveStream(src, itemID, episodeID) {
   const targetGuid = episodeID || itemID
   const playInfo = authedRequest(src, 'POST', ENDPOINTS.playInfo, {
     json: {
       item_guid: targetGuid,
     },
-  })
+  }) || {}
 
-  const token = ensureToken(src, false)
   const base = normalizeBaseURL(src)
-  let streamURL = ''
-
-  if (playInfo && typeof playInfo.direct_url === 'string' && playInfo.direct_url) {
-    streamURL = playInfo.direct_url
-  } else if (playInfo && typeof playInfo.stream_url === 'string' && playInfo.stream_url) {
-    streamURL = playInfo.stream_url
-  } else if (playInfo && playInfo.media_guid) {
-    streamURL = base + ENDPOINTS.directVideo + '/' + encodeURIComponent(playInfo.media_guid)
-  } else {
-    streamURL = base + ENDPOINTS.directVideo + '/' + encodeURIComponent(targetGuid)
-  }
-
-  if (streamURL.indexOf('http://') !== 0 && streamURL.indexOf('https://') !== 0) {
-    streamURL = base + (streamURL.indexOf('/') === 0 ? '' : '/') + streamURL
-  }
+  const explicitURL = playInfo.direct_url || playInfo.stream_url
+  const mediaGuid = playInfo.media_guid
+  const streamURL = explicitURL || (mediaGuid
+    ? ENDPOINTS.mediaRange + '/' + encodeURIComponent(mediaGuid)
+    : ENDPOINTS.directVideo + '/' + encodeURIComponent(targetGuid))
+  const streams = !explicitURL && mediaGuid ? getMediaStreams(src, mediaGuid) : undefined
 
   const subtitles = []
-  const rawSubs = (playInfo && (playInfo.subtitles || playInfo.subtitle_streams)) || []
+  const rawSubs = (streams && streams.subtitle_streams) || playInfo.subtitles || playInfo.subtitle_streams || []
   if (Array.isArray(rawSubs)) {
     for (let i = 0; i < rawSubs.length; i++) {
       const sub = rawSubs[i]
-      let subURL = String(sub.url || sub.download_url || '')
-      if (!subURL) continue
-      if (subURL.indexOf('http://') !== 0 && subURL.indexOf('https://') !== 0) {
-        subURL = base + (subURL.indexOf('/') === 0 ? '' : '/') + subURL
-      }
+      if (!sub) continue
+      // 新接口只给外挂字幕的 GUID，内嵌轨随原画交给播放器识别。
+      const subPath = sub.url || sub.download_url ||
+        (Number(sub.is_external) === 1 && sub.guid ? ENDPOINTS.subtitleDownload + '/' + encodeURIComponent(sub.guid) : '')
+      if (!subPath) continue
       subtitles.push({
         title: String(sub.title || sub.lang || ('字幕 ' + (i + 1))),
         language: String(sub.lang || sub.language || ''),
-        format: String(sub.format || sub.codec || 'srt'),
-        url: subURL,
+        format: String(sub.format || sub.codec_name || sub.codec || 'srt'),
+        url: resolveMediaURL(base, String(subPath)),
       })
     }
   }
 
   return {
-    url: streamURL,
-    headers: buildAuthHeaders(token),
+    url: resolveMediaURL(base, String(streamURL)),
+    headers: buildAuthHeaders(ensureToken(src, false)),
     subtitles: subtitles,
   }
 }
@@ -734,7 +773,7 @@ function setPlayed(src, itemID, episodeID, played) {
   })
 }
 
-module.exports = {
+const nativeAPI = {
   testConnection: testConnection,
   isOnline: isOnline,
   countItems: countItems,
@@ -754,3 +793,360 @@ module.exports = {
   reportStopped: reportStopped,
   setPlayed: setPlayed,
 }
+
+// 兼容 API 挂在影视服务根路径；旧配置中的 /v 是原生 API 的应用入口。
+function compatibilityBase(src) {
+  return String(src.url || '').trim().replace(/\/+$/, '').replace(/\/v$/i, '')
+}
+
+/** 兼容会话按服务器地址和用户隔离，避免混用原生 Token。 */
+function compatibilitySessionKey(src) {
+  return 'compat:' + anikino.crypto.md5(compatibilityBase(src) + '|' + String(src.username || '').trim())
+}
+
+/** 登录、普通查询和 Range 拉流均使用飞牛要求的 Emby 鉴权头。 */
+function compatibilityHeaders(token) {
+  let auth = 'Emby Client="AniKino", Device="Desktop", DeviceId="anikino-desktop", Version="1.0.4"'
+  if (token) auth += ', Token="' + token + '"'
+  const headers = { 'X-Emby-Authorization': auth }
+  if (token) headers['X-Emby-Token'] = token
+  return headers
+}
+
+/** 用同一个插件 HTTP 桥访问兼容 API 的根路径。 */
+function compatibilityRequest(src, method, path, token, body, timeoutMs) {
+  return doRequest(src, method, compatibilityBase(src) + path, { headers: compatibilityHeaders(token), json: body, timeoutMs: timeoutMs })
+}
+
+/** 测试或首次连接时优先登录兼容接口；只有该路由不存在时才保留旧版原生接口。 */
+function compatibilitySession(src, renew) {
+  const key = compatibilitySessionKey(src)
+  const cached = !renew && anikino.kv.get(key)
+  if (cached) return cached === 'native' ? null : JSON.parse(cached)
+
+  const result = compatibilityRequest(src, 'POST', '/Users/AuthenticateByName', '', {
+    Username: String(src.username || '').trim(),
+    Pw: String(src.password || ''),
+  })
+  if (result.status === 404) {
+    anikino.kv.set(key, 'native')
+    return null
+  }
+  if (result.status >= 400) anikino.http.failStatus(result.status, '飞牛兼容接口登录失败（HTTP ' + result.status + '）')
+  const data = result.data || {}
+  if (!data.AccessToken || !data.User || !data.User.Id) throw new Error('飞牛兼容接口未返回有效会话')
+  const session = { token: data.AccessToken, userId: data.User.Id }
+  anikino.kv.set(key, JSON.stringify(session))
+  return session
+}
+
+/** 刷新一次过期会话。调用方可将不可用的可选读取端点视为空结果。 */
+function compatibilityCall(src, path, method, body, optional, timeoutMs) {
+  let session = compatibilitySession(src, false)
+  let result = compatibilityRequest(src, method || 'GET', path, session.token, body, timeoutMs)
+  if (result.status === 401) {
+    session = compatibilitySession(src, true)
+    if (!session) throw new Error('飞牛兼容接口已不可用，请重新测试连接')
+    result = compatibilityRequest(src, method || 'GET', path, session.token, body, timeoutMs)
+  }
+  if (optional && (result.status === 404 || result.status === 405)) return {}
+  if (result.status >= 400) anikino.http.failStatus(result.status, '飞牛兼容接口请求失败（HTTP ' + result.status + '）')
+  return result.data || {}
+}
+
+/** 构造兼容接口的查询参数，保留逗号分隔的字段列表。 */
+function compatibilityQuery(path, params) {
+  return path + '?' + Object.keys(params).map(function (key) {
+    return key + '=' + encodeURIComponent(params[key]).replace(/%2C/g, ',')
+  }).join('&')
+}
+
+/** 兼容接口使用用户范围内的媒体库和作品路由。 */
+function compatibilityUserPath(src) {
+  return '/Users/' + encodeURIComponent(compatibilitySession(src, false).userId)
+}
+
+/** 读取兼容接口返回的条目集合。 */
+function compatibilityItems(data) {
+  return Array.isArray(data.Items) ? data.Items : Array.isArray(data) ? data : []
+}
+
+/** 将兼容接口的作品字段和图片地址映射到播放源模型。 */
+function compatibilityItem(src, raw, libraryID) {
+  const itemPath = compatibilityBase(src) + '/Items/' + encodeURIComponent(raw.Id)
+  const tags = raw.ImageTags || {}
+  const user = raw.UserData || {}
+  // 飞牛兼容接口按 tag 定位图片。仅有作品 ID 和图片类型时，封面会返回 404。
+  const poster = tags.Primary ? compatibilityQuery(itemPath + '/Images/Primary', { tag: tags.Primary }) : ''
+  const backdropTag = (raw.BackdropImageTags || [])[0] || tags.Backdrop
+  return mapMediaItem(src, {
+    guid: raw.Id, title: raw.Name, type: raw.Type, original_title: raw.OriginalTitle,
+    overview: raw.Overview, vote_average: raw.CommunityRating, year: raw.ProductionYear, release_date: raw.PremiereDate,
+    runtime: Number(raw.RunTimeTicks || 0) / 10000000,
+    genres: raw.Genres, tmdb_id: raw.ProviderIds && raw.ProviderIds.Tmdb,
+    poster: poster,
+    // 飞牛的兼容入口通过 tag 定位背景图，不接受 /Backdrop/0 路径。
+    backdrop: backdropTag ? compatibilityQuery(itemPath + '/Images/Backdrop', { tag: backdropTag }) : '',
+    number_of_episodes: raw.RecursiveItemCount, local_number_of_episodes: raw.ChildCount,
+    watched: user.Played, create_time: Date.parse(raw.DateCreated || '') || 0,
+  }, libraryID)
+}
+
+/** 使用已实测的用户作品路由读取分页或搜索结果。 */
+function compatibilityBrowse(src, params) {
+  return compatibilityCall(src, compatibilityQuery(compatibilityUserPath(src) + '/Items', Object.assign({
+    IncludeItemTypes: 'Series,Movie', Recursive: true,
+    Fields: 'Overview,Genres,ProductionYear,PremiereDate,RunTimeTicks,CommunityRating,CriticRating,OfficialRating,DateCreated,DateLastMediaAdded,People,OriginalTitle,RecursiveItemCount,UserData,ProviderIds',
+  }, params)))
+}
+
+/** 兼容接口按条目偏移分页，提供宿主的书架游标。 */
+function compatibilityShelfPage(src, shelfID, ascending, start, filter, size) {
+  const limit = size || 50
+  const params = { ParentId: shelfID, SortBy: 'DateLastContentAdded,DateCreated,SortName', SortOrder: ascending ? 'Ascending' : 'Descending', Limit: limit }
+  if (start > 0) params.StartIndex = start
+  if (filter && filter.keyword) params.SearchTerm = filter.keyword
+  const data = compatibilityBrowse(src, params)
+  // 部分飞牛实例的普通作品路由会返回空列表，但最近添加接口有实际作品。
+  if (!ascending && !params.SearchTerm && !compatibilityItems(data).length) {
+    const items = compatibilityLatest(src, shelfID, limit, start)
+    const count = compatibilityCountEntry(src, shelfID)
+    const end = start + items.length
+    return { items: items, start: start, total: count ? count.ids.size : 0, nextStart: items.length === limit && (!count || !count.complete || end < count.ids.size) ? end : 0 }
+  }
+  const items = compatibilityItems(data).map(function (item) { return compatibilityItem(src, item, shelfID) })
+  const total = Number(data.TotalRecordCount) || 0
+  const end = start + items.length
+  return { items: items, start: start, total: total, nextStart: items.length && (total ? end < total : items.length === limit) ? end : 0 }
+}
+
+/** 飞牛的兼容书架读取真实作品页，并支持 StartIndex。 */
+function compatibilityLatestRows(src, shelfID, limit, start, fields, timeoutMs) {
+  const params = {
+    ParentId: shelfID, GroupItems: true, IncludeItemTypes: 'Series,Movie',
+    Fields: fields, Limit: limit,
+  }
+  if (start > 0) params.StartIndex = start
+  const data = compatibilityCall(src, compatibilityQuery(compatibilityUserPath(src) + '/Items/Latest', params), 'GET', undefined, false, timeoutMs)
+  return compatibilityItems(data)
+}
+
+/** 首页使用飞牛实际提供数据的最近添加书架。 */
+function compatibilityLatest(src, shelfID, limit, start) {
+  const fields = 'Overview,Genres,ProductionYear,PremiereDate,RunTimeTicks,CommunityRating,CriticRating,OfficialRating,DateCreated,DateLastMediaAdded,People,OriginalTitle,RecursiveItemCount,UserData'
+  return compatibilityLatestRows(src, shelfID, limit, start, fields)
+    .map(function (raw) { return compatibilityItem(src, raw, shelfID) })
+}
+
+const compatibilityCountCache = new Map()
+
+/** 短期复用同一服务器、账号和媒体库的统计进度。 */
+function compatibilityCountEntry(src, shelfID) {
+  const key = compatibilitySessionKey(src) + ':' + shelfID
+  const entry = compatibilityCountCache.get(key)
+  return entry && entry.updatedAt + 10 * 60000 > Date.now() ? entry : undefined
+}
+
+/** 累计已读作品，留好下一页偏移；首屏已读的作品也参与统计。 */
+function cacheCompatibilityCountPage(src, shelfID, limit, start, ids) {
+  const key = compatibilitySessionKey(src) + ':' + shelfID
+  let count = compatibilityCountEntry(src, shelfID)
+  if (!count) {
+    count = { ids: new Set(), next: 0, complete: false, updatedAt: Date.now() }
+    if (compatibilityCountCache.size >= 64) compatibilityCountCache.delete(compatibilityCountCache.keys().next().value)
+    compatibilityCountCache.set(key, count)
+  }
+  if (count.complete || start !== count.next) return count
+  const previousSize = count.ids.size
+  for (const id of ids) {
+    if (id) count.ids.add(id)
+  }
+  count.next = start + ids.length
+  count.complete = ids.length < limit
+  count.updatedAt = Date.now()
+  // 旧服务忽略游标时保留已读下限，等待下一次刷新。
+  if (!count.complete && count.ids.size === previousSize) count.next = start
+  return count
+}
+
+/** 在宿主的五秒时限内逐库补齐计数，下一次刷新从已读位置继续。 */
+function countCompatibilityItems(src) {
+  const deadline = Date.now() + 3800
+  const views = compatibilityViews(src)
+  let pending = views.filter(function (view) {
+    const count = compatibilityCountEntry(src, view.Id)
+    return !count || !count.complete
+  })
+  while (pending.length && Date.now() < deadline - 250) {
+    pending = pending.filter(function (view) {
+      const count = compatibilityCountEntry(src, view.Id)
+      const start = count ? count.next : 0
+      const remaining = deadline - Date.now()
+      if (remaining < 250) return true
+      // 深页用较小批次，避免较大的电影响应耗尽宿主时限。
+      const limit = start > 0 ? 8 : 24
+      try {
+        const page = compatibilityLatestRows(src, view.Id, limit, start, 'ImageTags,BackdropImageTags', Math.min(1400, remaining))
+        const updated = cacheCompatibilityCountPage(src, view.Id, limit, start, page.map(function (row) { return row.Id }))
+        return !updated.complete && updated.next > start
+      } catch (_) {
+        // 单库失败时保留已读计数，避免把其它库的结果丢掉。
+        return false
+      }
+    })
+  }
+  return views.reduce(function (total, view) {
+    const count = compatibilityCountEntry(src, view.Id)
+    return total + (count ? count.ids.size : 0)
+  }, 0)
+}
+
+/** 读取当前账号可访问的影视媒体库。 */
+function compatibilityViews(src) {
+  return compatibilityItems(compatibilityCall(src, compatibilityUserPath(src) + '/Views')).filter(function (view) {
+    return view.Id && !['music', 'photos', 'books', 'livetv', 'playlists'].includes(String(view.CollectionType || '').toLowerCase())
+  })
+}
+
+/** 读取单个作品或分集的媒体源及用户进度。 */
+function compatibilityDetail(src, id) {
+  return compatibilityCall(src, compatibilityQuery(compatibilityUserPath(src) + '/Items/' + encodeURIComponent(id), {
+    Fields: 'Overview,Genres,ProductionYear,PremiereDate,RunTimeTicks,CommunityRating,People,MediaSources,OriginalTitle,RecursiveItemCount,UserData,CanDownload,ProviderIds',
+  }))
+}
+
+/** 将分集字段映射到宿主模型。播放时再查询媒体源与实际地址。 */
+function compatibilityEpisode(src, itemId, raw) {
+  return mapEpisode(src, itemId, {
+    guid: raw.Id, title: raw.Name, season_number: raw.ParentIndexNumber, episode_number: raw.IndexNumber,
+    overview: raw.Overview, air_date: raw.PremiereDate, duration: Number(raw.RunTimeTicks || 0) / 10000000,
+    ts: Number(raw.UserData && raw.UserData.PlaybackPositionTicks || 0) / 10000000,
+    watched: raw.UserData && raw.UserData.Played,
+  }, 1)
+}
+
+/** 部分飞牛实例要求为分集请求显式传入 SeasonId。 */
+function compatibilityEpisodes(src, id) {
+  const path = '/Shows/' + encodeURIComponent(id)
+  const params = { UserId: compatibilitySession(src, false).userId, Fields: 'Overview,PremiereDate,RunTimeTicks,MediaSources,Path,UserData,CanDownload' }
+  const episodes = compatibilityItems(compatibilityCall(src, compatibilityQuery(path + '/Episodes', params), 'GET', undefined, true))
+  if (episodes.length) return episodes
+  const seasons = compatibilityItems(compatibilityCall(src, compatibilityQuery(path + '/Seasons', { UserId: params.UserId }), 'GET', undefined, true))
+  return seasons.reduce(function (all, season) {
+    if (!season.Id) return all
+    const data = compatibilityCall(src, compatibilityQuery(path + '/Episodes', Object.assign({}, params, { SeasonId: season.Id })), 'GET', undefined, true)
+    return all.concat(compatibilityItems(data))
+  }, [])
+}
+
+/** 使用实测的原画路由，并把鉴权头交给宿主已有的播放和下载代理。 */
+function resolveCompatibilityStream(src, itemID, episodeID) {
+  const id = episodeID || itemID
+  const raw = compatibilityDetail(src, id)
+  const media = (raw.MediaSources || [])[0]
+  const token = compatibilitySession(src, false).token
+  const video = compatibilityBase(src) + '/Videos/' + encodeURIComponent(id)
+  const params = { static: true, api_key: token }
+  if (media && media.Id) params.MediaSourceId = media.Id
+  return { url: compatibilityQuery(video + '/stream', params), headers: compatibilityHeaders(token) }
+}
+
+/** 读取兼容接口的续播条目，并把 Jellyfin ticks 转成秒。 */
+function compatibilityResume(src, limit, shelfID, start) {
+  const params = { Recursive: true, MediaTypes: 'Video', Limit: limit || 24, Fields: 'Overview,ProductionYear,RunTimeTicks,UserData,ImageTags,BackdropImageTags,ProviderIds' }
+  if (shelfID) params.ParentId = shelfID
+  if (start) params.StartIndex = start
+  return compatibilityCall(src, compatibilityQuery(compatibilityUserPath(src) + '/Items/Resume', params), 'GET', undefined, true)
+}
+
+/** 写入兼容协议的播放会话，按宿主回调区分进度与停止。 */
+function compatibilityReport(src, epID, posSec, endpoint) {
+  compatibilityCall(src, '/Sessions/Playing/' + endpoint, 'POST', {
+    ItemId: epID, PositionTicks: Math.max(0, Math.round(Number(posSec || 0) * 10000000)), PlayMethod: 'DirectPlay',
+  })
+}
+
+const compatibilityAPI = {
+  testConnection: function (src, session) {
+    compatibilityViews(src)
+    return Object.assign({}, src, { token: session.token, userId: session.userId, online: true })
+  },
+  countItems: countCompatibilityItems,
+  listHomeShelves: function (src) {
+    return compatibilityViews(src).map(function (view) {
+      const items = compatibilityLatest(src, view.Id, 24)
+      const count = cacheCompatibilityCountPage(src, view.Id, 24, 0, items.map(function (item) { return item.id }))
+      return { id: view.Id, sourceId: src.id || '', title: view.Name || '影视库', kind: 'library', totalCount: Math.max(items.length, count.ids.size), items: items }
+    })
+  },
+  listShelfItemsPage: compatibilityShelfPage,
+  queryShelfPage: function (src, shelfID, ascending, start, filter) { return compatibilityShelfPage(src, shelfID, ascending, start, filter) },
+  searchItems: function (src, keyword, limit) {
+    const query = String(keyword || '').trim()
+    if (!query) return []
+    const data = compatibilityCall(src, compatibilityQuery(compatibilityUserPath(src) + '/Items', {
+      SearchTerm: query, IncludeItemTypes: 'Series,Movie', Recursive: true,
+      Fields: 'Overview,Genres,ProductionYear,PremiereDate,RunTimeTicks,CommunityRating,People,OriginalTitle,RecursiveItemCount,UserData,ProviderIds',
+      Limit: limit > 0 ? limit : 30,
+    }))
+    return compatibilityItems(data).map(function (raw) { return compatibilityItem(src, raw, '') })
+  },
+  getWorkSummary: function (src, itemID) { return compatibilityItem(src, compatibilityDetail(src, itemID), '') },
+  getPlayDetail: function (src, itemID) {
+    const raw = compatibilityDetail(src, itemID)
+    const rows = raw.Type === 'Series' ? compatibilityEpisodes(src, itemID) : [raw]
+    const episodes = rows.map(function (row) { return compatibilityEpisode(src, itemID, row) })
+    const resume = episodes.find(function (episode) { return !episode.played && episode.positionSec > 5 }) || episodes[0]
+    return { item: compatibilityItem(src, raw, ''), episodes: episodes, lastEpisodeId: resume ? resume.id : '', lastPosition: resume ? resume.positionSec : 0, isAdmin: false }
+  },
+  resolveStream: resolveCompatibilityStream,
+  getImageHeaders: function (src) { return compatibilityHeaders(compatibilitySession(src, false).token) },
+  listContinueWatching: function (src, limit) {
+    return compatibilityItems(compatibilityResume(src, limit)).map(function (raw) {
+      const episode = compatibilityEpisode(src, raw.SeriesId || raw.Id, raw)
+      const date = Date.parse(raw.UserData && raw.UserData.LastPlayedDate || '') || 0
+      return {
+        historyId: 'remote:' + (src.id || '') + ':' + raw.Id, item: compatibilityItem(src, raw, ''), episodeId: raw.Id,
+        season: episode.season, episode: episode.episode, episodeTitle: episode.episodeTitle, positionSec: episode.positionSec,
+        durationSec: episode.durationSec, completed: episode.played, updatedAt: date,
+      }
+    })
+  },
+  listShelfResumePage: function (src, shelfID, keyword, start) {
+    const size = 50
+    const data = compatibilityResume(src, size, shelfID, start)
+    const rows = compatibilityItems(data)
+    const query = String(keyword || '').toLowerCase()
+    const items = rows.filter(function (raw) { return String(raw.Name || '').toLowerCase().includes(query) })
+      .map(function (raw) { return compatibilityItem(src, raw, shelfID) })
+    const end = start + rows.length
+    const count = Number(data.TotalRecordCount) || 0
+    return { items: items, start: start, total: 0, nextStart: rows.length && (count ? end < count : rows.length === size) ? end : 0 }
+  },
+  getPlaybackBookmark: function (src, _itemID, episodeID) {
+    const user = compatibilityDetail(src, episodeID).UserData || {}
+    const updatedAt = Date.parse(user.LastPlayedDate || '') || 0
+    return updatedAt ? { positionSec: Number(user.PlaybackPositionTicks || 0) / 10000000, played: Boolean(user.Played), updatedAt: updatedAt } : null
+  },
+  reportProgress: function (src, episodeID, position) { compatibilityReport(src, episodeID, position, 'Progress') },
+  reportStopped: function (src, episodeID, position) { compatibilityReport(src, episodeID, position, 'Stopped') },
+  setPlayed: function (src, itemID, episodeID, played) {
+    compatibilityCall(src, compatibilityUserPath(src) + '/PlayedItems/' + encodeURIComponent(episodeID || itemID), played ? 'POST' : 'DELETE')
+  },
+}
+compatibilityAPI.listWatchHistory = compatibilityAPI.listContinueWatching
+
+// 在插件入口选择协议，原生旧版仍复用原有实现。
+module.exports = Object.keys(nativeAPI).reduce(function (exports, name) {
+  if (!compatibilityAPI[name]) {
+    exports[name] = nativeAPI[name]
+    return exports
+  }
+  exports[name] = function (src, ...args) {
+    const isTest = name === 'testConnection'
+    const session = compatibilitySession(src, isTest)
+    if (!session) return nativeAPI[name](src, ...args)
+    return isTest ? compatibilityAPI[name](src, session) : compatibilityAPI[name](src, ...args)
+  }
+  return exports
+}, {})
