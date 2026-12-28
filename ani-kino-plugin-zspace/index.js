@@ -158,7 +158,7 @@ function login(src) {
     })
   }
   if (res.status >= 400) {
-    throw new Error('极影视登录失败（HTTP ' + res.status + '），请确认已开启媒体库服务且账号密码正确')
+    anikino.http.failStatus(res.status, '极影视登录失败（HTTP ' + res.status + '），请确认已开启媒体库服务且账号密码正确')
   }
   const token = String((res.data && res.data.AccessToken) || '')
   const userId = String((res.data && res.data.User && res.data.User.Id) || '')
@@ -205,7 +205,7 @@ function authedRequest(src, method, path, opts) {
     res = doRequest(src, method, retryPath, Object.assign({}, opts, { token: sess.token }))
   }
   if (res.status >= 400) {
-    throw new Error('极影视接口请求失败：HTTP ' + res.status)
+    anikino.http.failStatus(res.status, '极影视接口请求失败：HTTP ' + res.status)
   }
   return res.data
 }
@@ -572,25 +572,6 @@ function listRandomShelfItems(src, shelfID, limit) {
   })
 }
 
-/** 旧宿主入口仍只返回一页作品。 */
-function listShelfItems(src, shelfID) {
-  return listShelfItemsPage(src, shelfID, false, 0).items
-}
-
-/**
- * 拉取极影视全库作品列表。
- */
-function listItems(src) {
-  const data = authedRequest(
-    src,
-    'GET',
-    '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=Movie,Series&SortBy=DateCreated,SortName&SortOrder=Descending&Limit=300&Fields=Overview,Genres,ProductionYear,ProviderIds',
-  )
-  return ((data && data.Items) || []).map(function (it) {
-    return mapMediaItem(src, it, '')
-  })
-}
-
 /**
  * 按关键字在极影视全库检索电影与剧集。
  */
@@ -614,6 +595,116 @@ function listSimilarItems(src, itemID, limit) {
   return ((data && data.Items) || []).slice(0, limit).map(function (item) {
     return mapMediaItem(src, item, '')
   })
+}
+
+/** 优先读取服务端声明的合集。旧版按片名找少量候选，再核对合集成员 ID。 */
+function listWorkCollection(src, item, limit) {
+  let boxes = []
+  let verify = false
+  try {
+    const data = authedRequest(src, 'GET', '/Items/' + encodeURIComponent(item.id) +
+      '/Collections?UserId={userId}&Limit=3')
+    boxes = ((data && data.Items) || []).slice(0, 3)
+  } catch (error) {
+    if (!/HTTP (400|404|405|501)\b/.test(String(error.message || error))) throw error
+    verify = true
+    if (!item.title) return { name: '', items: [] }
+    const data = authedRequest(src, 'GET', '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=BoxSet&Limit=6&SearchTerm=' +
+      encodeURIComponent(item.title))
+    boxes = ((data && data.Items) || []).slice(0, 6)
+  }
+  for (const box of boxes) {
+    if (!box.Id || String(box.Type).toLowerCase() !== 'boxset') continue
+    const parent = '/Users/{userId}/Items?IncludeItemTypes=Movie,Series&ParentId=' + encodeURIComponent(box.Id)
+    const page = authedRequest(src, 'GET', parent + '&SortBy=PremiereDate,SortName&SortOrder=Ascending&Limit=' +
+      limit + '&Fields=ProviderIds,ProductionYear,PremiereDate')
+    const items = ((page && page.Items) || []).slice(0, limit).map(row => mapMediaItem(src, row, ''))
+    if ((!verify || items.some(row => row.id === item.id)) && items.some(row => row.id !== item.id)) {
+      return { name: String(box.Name || ''), items: items }
+    }
+  }
+  return { name: '', items: [] }
+}
+
+/** 读取一页合集成员，保持原始偏移供过滤后的结果继续翻页。 */
+function getCollectionRows(src, collectionID, keyword, start, limit) {
+  let path = '/Users/{userId}/Items?IncludeItemTypes=Movie,Series&ParentId=' + encodeURIComponent(collectionID) +
+    '&Recursive=true&SortBy=SortName&SortOrder=Ascending&StartIndex=' + start + '&Limit=' + limit +
+    '&Fields=ProviderIds,ProductionYear,PremiereDate'
+  if (keyword) path += '&SearchTerm=' + encodeURIComponent(keyword)
+  const data = authedRequest(src, 'GET', path)
+  const rows = ((data && data.Items) || []).slice(0, limit)
+  const total = Number(data && data.TotalRecordCount) || 0
+  const end = start + rows.length
+  return { rows: rows, next: rows.length && (total ? end < total : rows.length === limit) ? end : 0 }
+}
+
+/** 用带 ParentId 的小批 ID 查询证明作品属于当前媒体库。 */
+function collectionLibraryIDs(src, shelfID, candidates) {
+  const ids = [...new Set(candidates.map(item => String(item.Id || '')).filter(Boolean))]
+  const matches = new Set()
+  const parents = new Map()
+  for (let i = 0; i < ids.length; i += 50) {
+    const batch = ids.slice(i, i + 50)
+    const data = authedRequest(src, 'GET', '/Users/{userId}/Items?ParentId=' + encodeURIComponent(shelfID) +
+      '&Ids=' + encodeURIComponent(batch.join(',')) + '&IncludeItemTypes=Movie,Series&Recursive=true' +
+      '&GroupItemsIntoCollections=false&CollapseBoxSetItems=false&Fields=ParentId&EnableImages=false&Limit=' + batch.length)
+    for (const item of (data && data.Items) || []) {
+      const id = String(item.Id || '')
+      if (!batch.includes(id)) continue
+      const parent = String(item.ParentId || '')
+      if (parent === shelfID) {
+        matches.add(id)
+        continue
+      }
+      const origin = parent || id
+      if (!parents.has(origin)) {
+        try {
+          const ancestors = authedRequest(src, 'GET', '/Items/' + encodeURIComponent(origin) + '/Ancestors?UserId={userId}')
+          parents.set(origin, Array.isArray(ancestors) && ancestors.some(row => String(row.Id) === shelfID))
+        } catch (error) {
+          if (!/HTTP (403|404)\b/.test(String(error.message || error))) throw error
+          parents.set(origin, false)
+        }
+      }
+      if (parents.get(origin)) matches.add(id)
+    }
+  }
+  return matches
+}
+
+/** 只展示当前媒体库存在成员的合集，每次最多核对一批真实 BoxSet。 */
+function listShelfCollections(src, shelfID, keyword, start) {
+  if (!shelfID) return { entries: [], nextStart: 0 }
+  const limit = 8
+  let path = '/Users/{userId}/Items?Recursive=true&IncludeItemTypes=BoxSet&SortBy=SortName&SortOrder=Ascending' +
+    '&StartIndex=' + start + '&Limit=' + limit
+  if (keyword) path += '&SearchTerm=' + encodeURIComponent(keyword)
+  const data = authedRequest(src, 'GET', path)
+  const raw = ((data && data.Items) || []).slice(0, limit)
+  const boxes = raw.filter(row => row.Id && String(row.Type).toLowerCase() === 'boxset')
+  const pages = boxes.map(box => getCollectionRows(src, box.Id, '', 0, 16))
+  const ids = collectionLibraryIDs(src, shelfID, pages.flatMap(page => page.rows))
+  const entries = []
+  for (let i = 0; i < boxes.length; i++) {
+    const count = pages[i].rows.filter(row => ids.has(String(row.Id))).length
+    if (!count) continue
+    const box = boxes[i]
+    entries.push({ id: String(box.Id), name: String(box.Name || ''), kind: 'collection',
+      posterUrl: mapMediaItem(src, box, '').posterUrl, itemCount: pages[i].next ? 0 : count })
+  }
+  const total = Number(data && data.TotalRecordCount) || 0
+  const end = start + raw.length
+  return { entries: entries, nextStart: raw.length && (total ? end < total : raw.length === limit) ? end : 0 }
+}
+
+/** 打开合集后仍按当前媒体库核对成员。 */
+function listScopedCollectionPage(src, shelfID, collectionID, keyword, start) {
+  if (!shelfID || !collectionID) return { items: [], start: start, total: 0, nextStart: 0 }
+  const page = getCollectionRows(src, collectionID, keyword, start, 50)
+  const ids = collectionLibraryIDs(src, shelfID, page.rows)
+  const items = page.rows.filter(row => ids.has(String(row.Id))).map(row => mapMediaItem(src, row, shelfID))
+  return { items: items, start: start, total: 0, nextStart: page.next }
 }
 
 /** 读取作品元数据，不请求全部分集。 */
@@ -843,16 +934,17 @@ module.exports = {
   isOnline: isOnline,
   countItems: countItems,
   listHomeShelves: listHomeShelves,
-  listShelfItems: listShelfItems,
   listShelfItemsPage: listShelfItemsPage,
   queryShelfPage: queryShelfPage,
   findWorksByID: findWorksByID,
   listRandomShelfItems: listRandomShelfItems,
-  listItems: listItems,
   searchItems: searchItems,
   getPlayDetail: getPlayDetail,
   getWorkSummary: getWorkSummary,
   listSimilarItems: listSimilarItems,
+  listWorkCollection: listWorkCollection,
+  listShelfCollections: listShelfCollections,
+  listScopedCollectionPage: listScopedCollectionPage,
   resolveStream: resolveStream,
   getImageHeaders: getImageHeaders,
   listContinueWatching: listContinueWatching,

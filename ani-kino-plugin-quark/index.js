@@ -86,7 +86,7 @@ function quarkRequest(src, method, path, jsonBody) {
     throw new Error('夸克网盘 Cookie 已失效或无权限，请重新获取 Cookie')
   }
   if (resp.status >= 400) {
-    throw new Error('夸克网盘请求失败：HTTP ' + resp.status)
+    anikino.http.failStatus(resp.status, '夸克网盘请求失败：HTTP ' + resp.status)
   }
   let parsed = {}
   try {
@@ -111,7 +111,7 @@ function quarkRequest(src, method, path, jsonBody) {
  * @param {number} [page] 从 1 开始的页码
  * @returns {Array<object>}
  */
-function listDir(src, pdirFid, size, page, ascending) {
+function listDir(src, pdirFid, size, page, ascending, order) {
   const limit = size || 100
   const data = quarkRequest(
     src,
@@ -119,7 +119,7 @@ function listDir(src, pdirFid, size, page, ascending) {
     '/1/clouddrive/file/sort?pr=ucpro&fr=pc&pdir_fid=' +
       encodeURIComponent(pdirFid) +
       '&_page=' + (page || 1) + '&_size=' + limit +
-      '&_fetch_total=1&_sort=file_type:asc,updated_at:' + (ascending ? 'asc' : 'desc'),
+      '&_fetch_total=1&_sort=' + (order || 'file_type:asc,updated_at:' + (ascending ? 'asc' : 'desc')),
   )
   return Array.isArray(data.list) ? data.list : []
 }
@@ -173,6 +173,13 @@ function parseSeasonEpisode(name, fallbackIdx) {
   return { season: 1, episode: fallbackIdx }
 }
 
+const knownWorks = new Map()
+
+// 同一 FID 的媒体库归属按播放源隔离。
+function workKey(src, itemID) {
+  return JSON.stringify([src.id, src.url, itemID])
+}
+
 /**
  * 将网盘文件或文件夹映射为 AniKino 标准 MediaItem。
  * 目录使用 `dir:<fid>` 编码 ID，单视频文件使用 `file:<fid>` 编码 ID。
@@ -183,18 +190,28 @@ function parseSeasonEpisode(name, fallbackIdx) {
  */
 function mapEntryToItem(src, f, libraryId) {
   const isDir = Boolean(f.dir)
-  return {
+  const name = isDir ? String(f.file_name || '未命名目录') : stemOf(f.file_name || '未命名视频')
+  // 只有带明确年份的目录名才提供跨源兜底所需的年份。
+  const tagged = /^(.*?)\s*[（(]((?:19|20)\d{2})[）)]$/.exec(name)
+  const item = {
     id: (isDir ? 'dir:' : 'file:') + String(f.fid || ''),
     sourceId: src.id || '',
     sourceType: src.type || 'quark',
     libraryId: String(libraryId || ''),
     mediaType: isDir ? 'series' : 'movie',
-    title: isDir ? String(f.file_name || '未命名目录') : stemOf(f.file_name || '未命名视频'),
+    title: tagged && tagged[1].trim() ? tagged[1].trim() : name,
+    year: tagged ? Number(tagged[2]) : 0,
     plot: isDir ? '夸克网盘影视文件夹' : String(f.file_name || ''),
     posterUrl: String(f.preview_url || ''),
     backdropUrl: String(f.preview_url || ''),
     updatedAt: Number(f.updated_at || f.l_updated_at || 0) || 0,
   }
+
+  if (item.libraryId) {
+    if (knownWorks.size >= 300) knownWorks.delete(knownWorks.keys().next().value)
+    knownWorks.set(workKey(src, item.id), item)
+  }
+  return item
 }
 
 /**
@@ -251,24 +268,14 @@ function listHomeShelves(src) {
 
   for (let i = 0; i < rootEntries.length; i++) {
     const entry = rootEntries[i]
-    if (entry.dir) {
-      const sub = listDir(src, String(entry.fid), 24)
-      const items = []
-      for (let j = 0; j < sub.length; j++) {
-        if (sub[j].dir || isVideoFile(sub[j])) {
-          items.push(mapEntryToItem(src, sub[j], String(entry.fid)))
-        }
-      }
-      if (items.length > 0) {
-        shelves.push({
-          id: String(entry.fid),
-          sourceId: src.id || '',
-          title: String(entry.file_name || '网盘目录'),
-          kind: 'library',
-          items: items,
-        })
-      }
-    }
+    if (!entry.dir) continue
+    shelves.push({
+      id: String(entry.fid),
+      sourceId: src.id || '',
+      title: String(entry.file_name || '网盘目录'),
+      kind: 'library',
+      items: [],
+    })
   }
 
   // 根入口始终保留，首页未展示的目录可以从文件夹页继续浏览。
@@ -297,7 +304,7 @@ function browseShelfFolder(src, shelfID, folderID, start) {
   const entries = []
   for (const entry of raw) {
     if (entry.dir) {
-      entries.push({ id: String(entry.fid), name: String(entry.file_name || ''), kind: 'folder' })
+      entries.push({ id: String(entry.fid), name: String(entry.file_name || ''), kind: 'folder', item: mapEntryToItem(src, entry, parent) })
     } else if (isVideoFile(entry)) {
       const item = mapEntryToItem(src, entry, parent)
       entries.push({ id: item.id, name: item.title, kind: 'item', posterUrl: item.posterUrl || '', item: item })
@@ -306,74 +313,27 @@ function browseShelfFolder(src, shelfID, folderID, start) {
   return { folderId: parent, entries: entries, nextStart: raw.length === size ? start + size : 0 }
 }
 
-const shelfCursors = new Map()
+const readFilteredShelfPage = anikino.createFilteredShelfPager()
 
-/**
- * 网盘按文件分页，客户端增量过滤影视条目。只保留位置和少量已读作品页。
- */
-function queryShelfPage(src, shelfID, ascending, start, filter) {
+/** 网盘目录包含杂项，浏览影视列表时按原始文件页增量过滤。 */
+function queryShelfPage(src, shelfID, ascending, start, filter, session) {
   const size = 50
   const folderId = shelfID || getRootFid(src)
   const keyword = String((filter && filter.keyword) || '').trim().toLowerCase()
-  const key = JSON.stringify([src.id, folderId, ascending, keyword])
-  const now = Date.now()
-  let state = shelfCursors.get(key)
-  if (!state || (start === 0 && state.expiresAt <= now)) {
-    if (shelfCursors.size >= 16) shelfCursors.delete(shelfCursors.keys().next().value)
-    state = { cursors: new Map([[0, [1, 0]]]), pages: new Map(), pending: null, expiresAt: now + 60000 }
-    shelfCursors.set(key, state)
-  }
-  if (state.pages.has(start)) return state.pages.get(start)
-  const cursor = state.cursors.get(start)
-  if (!cursor) throw new Error('尚未定位到这页，请先浏览前一页')
-  let pending = state.pending
-  if (!pending || pending.start !== start) {
-    pending = { start: start, page: cursor[0], offset: cursor[1], items: [] }
-    state.pending = pending
-  }
-  let raw
-  let finished = false
-  // 单次请求最多检查四页原始目录。下次重试从扫描到的位置继续。
-  for (let reads = 0; reads < 4 && pending.items.length < size && !finished; reads++) {
-    raw = listDir(src, folderId, size, pending.page, ascending)
-    while (pending.offset < raw.length && pending.items.length < size) {
-      const entry = raw[pending.offset++]
-      const name = String(entry.file_name || '').toLowerCase()
-      if ((entry.dir || isVideoFile(entry)) && (!keyword || name.includes(keyword))) {
-        pending.items.push(mapEntryToItem(src, entry, folderId))
-      }
-    }
-    if (pending.offset === raw.length) {
-      finished = raw.length < size
-      pending.page++
-      pending.offset = 0
-    }
-  }
-  if (!finished && pending.items.length < size) throw new Error('当前目录待筛选文件较多，请继续读取下一批')
-  const end = start + pending.items.length
-  const result = { items: pending.items, total: finished ? end : 0, start: start, nextStart: finished ? 0 : end }
-  if (!finished) state.cursors.set(end, [pending.page, pending.offset])
-  if (state.pages.size >= 8) state.pages.delete(state.pages.keys().next().value)
-  state.pages.set(start, result)
-  state.pending = null
-  return result
+  const key = JSON.stringify([session || "", src.id, src.activeLineId, src.url, folderId, ascending, keyword])
+  return readFilteredShelfPage(key, start, 1, function (page) {
+    const items = listDir(src, folderId, size, page, ascending)
+    return { items: items, next: items.length === size ? page + 1 : null }
+  }, function (entry) {
+    const name = String(entry.file_name || '').toLowerCase()
+    const matches = (entry.dir || isVideoFile(entry)) && (!keyword || name.includes(keyword))
+    return matches ? mapEntryToItem(src, entry, folderId) : null
+  }, '当前目录待筛选文件较多，请继续读取下一批')
 }
 
 /** 获取指定媒体库的当前页。 */
 function listShelfItemsPage(src, shelfID, ascending, start) {
   return queryShelfPage(src, shelfID, ascending, start, {})
-}
-
-/** 旧宿主使用同一个有界入口。 */
-function listShelfItems(src, shelfID) {
-  return listShelfItemsPage(src, shelfID, false, 0).items
-}
-
-/**
- * 列出起始目录下的全部可见影视条目。
- */
-function listItems(src) {
-  return listShelfItems(src, getRootFid(src))
 }
 
 /**
@@ -397,11 +357,122 @@ function searchItems(src, keyword, limit) {
   return out
 }
 
+const episodeFiles = new Map()
+
+// 保存已见过的文件元数据，供指定 FID 恢复播放和按需识别字幕。
+function episodeFileKey(src, itemID, episodeID) {
+  return JSON.stringify([src.id, src.url, src.activeLineId, itemID, episodeID])
+}
+
+function quarkEpisode(itemID, entry, ordinal, subtitles) {
+  const name = String(entry.file_name || '')
+  const se = parseSeasonEpisode(name, ordinal)
+  return {
+    id: String(entry.fid || ''),
+    itemId: itemID,
+    season: se.season,
+    seasonTitle: '第 ' + se.season + ' 季',
+    episode: se.episode,
+    episodeTitle: stemOf(name),
+    fileName: name,
+    extName: extOf(name),
+    fileSize: Number(entry.size || 0) || 0,
+    thumbUrl: String(entry.preview_url || ''),
+    streamUrl: '',
+    subtitles: subtitles,
+  }
+}
+
+/** 分集按目录页增量返回。没有影片的原始页也保留下一页偏移。 */
+function getEpisodePage(src, itemID, start) {
+  const size = 50
+  const folder = String(itemID).replace(/^dir:/, '')
+  const entries = listDir(src, folder, size, Math.floor(start / size) + 1, true, 'file_name:asc')
+  const subtitles = entries.filter(isSubtitleFile)
+  const episodes = []
+  for (let i = 0; i < entries.length; i++) {
+    const file = entries[i]
+    if (!isVideoFile(file)) continue
+    const base = stemOf(file.file_name).toLowerCase()
+    const nearby = subtitles.filter(sub => String(sub.file_name || '').toLowerCase().startsWith(base + '.'))
+    const episode = quarkEpisode(itemID, file, start + i + 1, nearby.map(sub => ({
+      title: String(sub.file_name || ''), format: extOf(sub.file_name), filePath: String(sub.fid || ''),
+    })))
+    if (episodeFiles.size >= 300) episodeFiles.delete(episodeFiles.keys().next().value)
+    episodeFiles.set(episodeFileKey(src, itemID, episode.id), episode)
+    episodes.push(episode)
+  }
+  return { episodes: episodes, nextStart: entries.length === size ? start + size : 0 }
+}
+
+/** 起播只需要已保存的文件 FID，即使该集尚未出现在详情页中。 */
+function getEpisodeByID(src, itemID, episodeID, title) {
+  const key = episodeFileKey(src, itemID, episodeID)
+  const known = episodeFiles.get(key)
+  if (known) return known
+  // 历史保存的是去掉扩展名的分集名，可直接用它补搜关联字幕。
+  const episode = quarkEpisode(itemID, { fid: episodeID, file_name: title ? title + '.mkv' : '' }, 1, [])
+  if (title) {
+    if (episodeFiles.size >= 300) episodeFiles.delete(episodeFiles.keys().next().value)
+    episodeFiles.set(key, episode)
+  }
+  return episode
+}
+
+/** 用父目录隔离同名字幕。搜索不可用时仍可播放视频并使用本页字幕。 */
+function lookupEpisodeSubtitles(src, itemID, episode) {
+  const subtitles = new Map(episode.subtitles.map(sub => [sub.filePath, sub]))
+  const folder = String(itemID).replace(/^dir:/, '')
+  const stem = stemOf(episode.fileName)
+  if (stem && String(itemID).startsWith('dir:')) {
+    try {
+      const uri = '/1/clouddrive/file/search?pr=ucpro&fr=pc&q=' + encodeURIComponent(stem) +
+        '&pdir_fid=' + encodeURIComponent(folder) + '&_page=1&_size=50'
+      const data = quarkRequest(src, 'GET', uri)
+      for (const entry of (Array.isArray(data.list) ? data.list : [])) {
+        const name = String(entry.file_name || '')
+        if (String(entry.pdir_fid || '') !== folder || !isSubtitleFile(entry) ||
+            !name.toLowerCase().startsWith(stem.toLowerCase() + '.')) continue
+        const fid = String(entry.fid || '')
+        if (fid) subtitles.set(fid, { title: name, format: extOf(name), filePath: fid })
+      }
+    } catch (error) {
+      anikino.log.warn('夸克字幕查询失败：' + String(error.message || error))
+    }
+  }
+  return [...subtitles.values()]
+}
+
+// 播放过的作品保留少量名称与目录归属，供重启后的收藏和续播使用。
+function rememberWork(src, itemID) {
+  const item = knownWorks.get(workKey(src, itemID))
+  if (!item) return
+  const key = 'quark-work:' + JSON.stringify([src.id])
+  const entries = JSON.parse(anikino.kv.get(key) || '{}')
+  if (entries[itemID]?.libraryId === item.libraryId && entries[itemID]?.title === item.title) return
+  delete entries[itemID]
+  entries[itemID] = { libraryId: item.libraryId, title: item.title, year: item.year, mediaType: item.mediaType }
+  const ids = Object.keys(entries)
+  if (ids.length > 200) delete entries[ids[0]]
+  anikino.kv.set(key, JSON.stringify(entries))
+}
+
+/** 读取已知的文件名与库归属，无需浏览分集。 */
+function getWorkSummary(src, itemID) {
+  const cached = knownWorks.get(workKey(src, itemID))
+  if (cached) return cached
+  const key = 'quark-work:' + JSON.stringify([src.id])
+  const entries = JSON.parse(anikino.kv.get(key) || '{}')
+  return Object.assign({ id: itemID, sourceId: src.id || '', sourceType: 'quark' }, entries[itemID])
+}
+
 /**
- * 获取单部电影或影视文件夹的完整分集详情，并自动关联同目录同前缀外挂字幕。
+ * 获取电影详情或影视文件夹的首批分集。
  */
 function getPlayDetail(src, itemID) {
   const rawId = String(itemID || '')
+  rememberWork(src, rawId)
+  const work = getWorkSummary(src, rawId)
   if (rawId.indexOf('file:') === 0) {
     const fid = rawId.slice(5)
     return {
@@ -410,7 +481,9 @@ function getPlayDetail(src, itemID) {
         sourceId: src.id || '',
         sourceType: src.type || 'quark',
         mediaType: 'movie',
-        title: '夸克网盘视频',
+        title: work.title || '夸克网盘视频',
+        year: work.year || 0,
+        libraryId: work.libraryId || '',
       },
       episodes: [
         {
@@ -429,62 +502,24 @@ function getPlayDetail(src, itemID) {
     }
   }
 
-  const dirFid = rawId.indexOf('dir:') === 0 ? rawId.slice(4) : rawId
-  const entries = listDir(src, dirFid, 200)
-  const videos = []
-  const subs = []
-  for (let i = 0; i < entries.length; i++) {
-    if (isVideoFile(entries[i])) videos.push(entries[i])
-    else if (isSubtitleFile(entries[i])) subs.push(entries[i])
-  }
+  const page = getEpisodePage(src, rawId, 0)
+  const episodes = page.episodes
+  const title = work.title || episodes[0]?.episodeTitle || '夸克影视目录'
 
-  // 按文件名自然顺序排序分集
-  videos.sort(function (a, b) {
-    return String(a.file_name || '').localeCompare(String(b.file_name || ''))
-  })
-
-  const episodes = videos.map(function (v, idx) {
-    const se = parseSeasonEpisode(v.file_name, idx + 1)
-    const vStem = stemOf(v.file_name).toLowerCase()
-    const matchedSubs = []
-    for (let j = 0; j < subs.length; j++) {
-      const sName = String(subs[j].file_name || '')
-      if (sName.toLowerCase().indexOf(vStem) === 0) {
-        matchedSubs.push({
-          title: sName,
-          format: extOf(sName),
-          filePath: String(subs[j].fid || ''), // 暂存字幕 FID，起播时按需换取直链
-        })
-      }
-    }
-    return {
-      id: String(v.fid || ''),
-      itemId: rawId,
-      season: se.season,
-      seasonTitle: '第 ' + se.season + ' 季',
-      episode: se.episode,
-      episodeTitle: stemOf(v.file_name),
-      fileName: String(v.file_name || ''),
-      extName: extOf(v.file_name),
-      fileSize: Number(v.size || 0) || 0,
-      thumbUrl: String(v.preview_url || ''),
-      streamUrl: '',
-      subtitles: matchedSubs,
-    }
-  })
-
-  const title = episodes.length > 0 ? episodes[0].episodeTitle : '夸克影视目录'
   return {
     item: {
       id: rawId,
       sourceId: src.id || '',
       sourceType: src.type || 'quark',
-      mediaType: episodes.length > 1 ? 'series' : 'movie',
+      mediaType: page.nextStart || episodes.length !== 1 ? 'series' : 'movie',
       title: title,
+      year: work.year || 0,
+      libraryId: work.libraryId || '',
       totalEpisodes: episodes.length,
       episodeCount: episodes.length,
     },
     episodes: episodes,
+    episodeNextStart: page.nextStart,
     lastEpisodeId: episodes.length > 0 ? episodes[0].id : '',
     lastPosition: 0,
     isAdmin: false,
@@ -498,7 +533,17 @@ function resolveStream(src, itemID, episodeID) {
   const targetFid = String(episodeID || '').replace(/^(file:|dir:)/, '')
   if (!targetFid) throw new Error('缺少文件 FID')
 
+  const episode = getEpisodeByID(src, itemID, targetFid)
+  const tracks = lookupEpisodeSubtitles(src, itemID, episode)
   const urlMap = fetchDownloadURLs(src, [targetFid])
+  let subtitleURLs = {}
+  if (tracks.length) {
+    try {
+      subtitleURLs = fetchDownloadURLs(src, tracks.map(track => track.filePath))
+    } catch (error) {
+      anikino.log.warn('夸克字幕直链读取失败：' + String(error.message || error))
+    }
+  }
   const directURL = urlMap[targetFid]
   if (!directURL) {
     throw new Error('未能获取夸克网盘直链，请确认文件存在且 Cookie 有效')
@@ -510,7 +555,9 @@ function resolveStream(src, itemID, episodeID) {
       Cookie: getCookie(src),
       Referer: QUARK_REFERER,
     },
-    subtitles: [],
+    subtitles: tracks.filter(track => subtitleURLs[track.filePath]).map(track => ({
+      title: track.title, format: track.format, url: subtitleURLs[track.filePath],
+    })),
   }
 }
 
@@ -518,12 +565,13 @@ module.exports = {
   testConnection: testConnection,
   countItems: countItems,
   listHomeShelves: listHomeShelves,
-  listShelfItems: listShelfItems,
   listShelfItemsPage: listShelfItemsPage,
   queryShelfPage: queryShelfPage,
   browseShelfFolder: browseShelfFolder,
-  listItems: listItems,
   searchItems: searchItems,
   getPlayDetail: getPlayDetail,
+  getWorkSummary: getWorkSummary,
+  getEpisodePage: getEpisodePage,
+  getEpisodeByID: getEpisodeByID,
   resolveStream: resolveStream,
 }

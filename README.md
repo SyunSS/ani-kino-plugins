@@ -24,7 +24,8 @@ node scripts/pack.mjs
 ## 插件开发规范
 
 1. 每个插件根目录必须包含 `plugin.json` 和入口脚本（默认 `index.js`），可选附带 `icon.svg` / `icon.png`。
-2. `type: "source"` 插件需通过 `module.exports` 导出 `testConnection`、`listItems`、`getPlayDetail` 等钩子，并按需在 `capabilities` 中声明 `shelf` / `search` / `history` / `progress` / `favorite` / `download` / `count` / `resolve` / `imageHeaders`。
+2. `type: "source"` 插件需通过 `module.exports` 导出 `testConnection`、`getPlayDetail` 等钩子。媒体库使用 `listHomeShelves` 和 `listShelfItemsPage` 提供预览和分页，并按需在 `capabilities` 中声明 `shelf` / `shelfPaging` / `search` / `history` / `progress` / `favorite` / `download` / `count` / `resolve` / `imageHeaders`。
+   详情推荐可声明 `similarItems` 并实现 `listSimilarItems`。确认合集成员后，可通过 `workCollection` 提供 `listWorkCollection`。接受候选数限制的搜索应声明 `boundedSearch`。
 3. 宿主注入对象 `anikino` 提供：
    - `anikino.http.request(opts)`（需声明 `permissions: ["http"]`）
    - `anikino.crypto`（`md5` / `sha256` / `hmacSha256` / `base64Encode` / `base64Decode` / `rsaEncryptPKCS1` / `aesCbcEncrypt` / `aesCbcDecrypt` / `uuid`）

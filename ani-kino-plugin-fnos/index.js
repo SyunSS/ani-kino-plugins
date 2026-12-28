@@ -150,6 +150,7 @@ function login(src) {
   })
   if (res.status >= 400 || (res.data && res.data.code !== undefined && res.data.code !== 0 && res.data.code !== 200)) {
     const msg = (res.data && (res.data.msg || res.data.message)) || ('HTTP ' + res.status)
+    if (res.status >= 400) anikino.http.failStatus(res.status, '飞牛登录失败：' + msg)
     throw new Error('飞牛登录失败：' + msg)
   }
   const token = extractToken(res)
@@ -192,7 +193,7 @@ function authedRequest(src, method, path, opts) {
   }
   if (res.status >= 400) {
     const msg = (res.data && (res.data.msg || res.data.message)) || ('HTTP ' + res.status)
-    throw new Error('飞牛接口请求失败：' + msg)
+    anikino.http.failStatus(res.status, '飞牛接口请求失败：' + msg)
   }
   if (res.data && res.data.code !== undefined && res.data.code !== 0 && res.data.code !== 200) {
     throw new Error('飞牛接口返回错误：' + (res.data.msg || res.data.message || res.data.code))
@@ -435,85 +436,32 @@ function listShelfItemsPage(src, shelfID, ascending, start) {
   }
 }
 
-const shelfSearchCursors = new Map()
+const readFilteredShelfPage = anikino.createFilteredShelfPager()
 
-/**
- * 飞牛的全局搜索没有媒体库范围。库内搜索按目录页增量过滤并保存续读位置。
- */
-function queryShelfPage(src, shelfID, ascending, start, filter) {
-  const size = 50
-  const keyword = String(filter.keyword || '').trim().toLowerCase()
+/** 飞牛全局搜索没有媒体库范围，库内按原始作品页增量过滤。 */
+function queryShelfPage(src, shelfID, ascending, start, filter, session) {
+  const keyword = String((filter && filter.keyword) || '').trim().toLowerCase()
   if (!keyword) return listShelfItemsPage(src, shelfID, ascending, start)
-  const key = JSON.stringify([src.id, shelfID, ascending, keyword])
-  const now = Date.now()
-  let state = shelfSearchCursors.get(key)
-  if (!state || (start === 0 && state.expiresAt <= now)) {
-    if (shelfSearchCursors.size >= 16) shelfSearchCursors.delete(shelfSearchCursors.keys().next().value)
-    state = { cursors: new Map([[0, [0, 0]]]), pages: new Map(), pending: null, expiresAt: now + 60000 }
-    shelfSearchCursors.set(key, state)
-  }
-  if (state.pages.has(start)) return state.pages.get(start)
-  const cursor = state.cursors.get(start)
-  if (!cursor) throw new Error('尚未定位到这页，请先浏览前一页')
-  let pending = state.pending
-  if (!pending || pending.start !== start) {
-    pending = { start: start, offset: cursor[0], index: cursor[1], items: [] }
-    state.pending = pending
-  }
-  let finished = false
-  for (let reads = 0; reads < 4 && pending.items.length < size && !finished; reads++) {
-    const page = listShelfItemsPage(src, shelfID, ascending, pending.offset)
-    while (pending.index < page.items.length && pending.items.length < size) {
-      const item = page.items[pending.index++]
-      if (String(item.title || '').toLowerCase().includes(keyword) ||
-          String(item.originalTitle || '').toLowerCase().includes(keyword)) {
-        pending.items.push(item)
-      }
-    }
-    if (pending.index === page.items.length) {
-      finished = !page.nextStart
-      pending.offset = page.nextStart
-      pending.index = 0
-    }
-  }
-  if (!finished && pending.items.length < size) throw new Error('当前媒体库待筛选作品较多，请继续读取下一批')
-  const end = start + pending.items.length
-  const result = { items: pending.items, total: finished ? end : 0, start: start, nextStart: finished ? 0 : end }
-  if (!finished) state.cursors.set(end, [pending.offset, pending.index])
-  if (state.pages.size >= 8) state.pages.delete(state.pages.keys().next().value)
-  state.pages.set(start, result)
-  state.pending = null
-  return result
-}
-
-/** 旧宿主入口仍只返回一页作品。 */
-function listShelfItems(src, shelfID) {
-  return listShelfItemsPage(src, shelfID, false, 0).items
-}
-
-/**
- * 拉取全库作品列表。
- */
-function listItems(src) {
-  const itemsData = authedRequest(src, 'POST', ENDPOINTS.itemList, {
-    json: {
-      page: 1,
-      page_size: 200,
-      sort_column: 'create_time',
-      sort_type: 'DESC',
-    },
-  })
-  return extractArray(itemsData).map(function (it) {
-    return mapMediaItem(src, it, '')
-  })
+  const key = JSON.stringify([session || "", src.id, src.activeLineId, src.url, shelfID, ascending, keyword])
+  return readFilteredShelfPage(key, start, 0, function (offset) {
+    const page = listShelfItemsPage(src, shelfID, ascending, offset)
+    return { items: page.items, next: page.nextStart || null }
+  }, function (item) {
+    const matches = String(item.title || '').toLowerCase().includes(keyword) ||
+      String(item.originalTitle || '').toLowerCase().includes(keyword)
+    return matches ? item : null
+  }, '当前媒体库待筛选作品较多，请继续读取下一批')
 }
 
 /**
  * 调用飞牛全库关键字搜索接口。
  */
-function searchItems(src, keyword) {
-  const data = authedRequest(src, 'GET', ENDPOINTS.search + '?keyword=' + encodeURIComponent(keyword || ''))
-  return extractArray(data).map(function (it) {
+function searchItems(src, keyword, limit) {
+  const size = limit > 0 ? limit : 0
+  const path = ENDPOINTS.search + '?keyword=' + encodeURIComponent(keyword || '') + (size ? '&limit=' + size : '')
+  const data = authedRequest(src, 'GET', path)
+  const rows = extractArray(data)
+  return (size ? rows.slice(0, size) : rows).map(function (it) {
     return mapMediaItem(src, it, '')
   })
 }
@@ -676,6 +624,47 @@ function listContinueWatching(src, limit) {
   return out
 }
 
+// 飞牛最近播放接口没有确认可用的媒体库筛选参数。复用短时记录快照，逐批筛选。
+const resumeSnapshots = new Map()
+function listShelfResumePage(src, shelfID, keyword, start) {
+  const size = 50
+  const key = JSON.stringify([src.id, src.url, src.activeLineId])
+  let snapshot = resumeSnapshots.get(key)
+  if (!snapshot || (start === 0 && snapshot.expiresAt <= Date.now())) {
+    if (!snapshot && resumeSnapshots.size >= 8) resumeSnapshots.delete(resumeSnapshots.keys().next().value)
+    const data = authedRequest(src, 'GET', ENDPOINTS.playList)
+    const seen = new Set()
+    const records = extractArray(data).slice().sort((a, b) => playbackRecordTime(b) - playbackRecordTime(a))
+    const raw = records.filter(record => {
+      const id = String(record.guid || record.id || '')
+      if (!id || seen.has(id)) return false
+      seen.add(id)
+      const position = Number(record.ts || record.position || 0)
+      const duration = Number(record.duration || 0)
+      return !record.watched && position > 0 && (duration <= 0 || position < duration * 0.9)
+    })
+    snapshot = { raw: raw, libraryIds: new Map(), expiresAt: Date.now() + 30000 }
+    resumeSnapshots.set(key, snapshot)
+  }
+  const normalized = String(keyword || '').toLowerCase()
+  const items = []
+  for (const raw of snapshot.raw.slice(start, start + size)) {
+    const item = mapMediaItem(src, raw, '')
+    const names = [item.title, item.originalTitle].map(name => String(name || '').toLowerCase())
+    if (!names.some(name => name.includes(normalized))) continue
+    if (!item.libraryId) {
+      // 只补查本批中缺少归属的候选，复用该记录的归属。
+      if (!snapshot.libraryIds.has(item.id)) {
+        const summary = getWorkSummary(src, item.id)
+        snapshot.libraryIds.set(item.id, summary.libraryId)
+      }
+      item.libraryId = snapshot.libraryIds.get(item.id)
+    }
+    if (item.libraryId === String(shelfID)) items.push(item)
+  }
+  return { items: items, start: start, total: 0, nextStart: start + size < snapshot.raw.length ? start + size : 0 }
+}
+
 /** 将飞牛播放记录中的秒、毫秒或日期字符串转换为真实的服务端时间。 */
 function playbackRecordTime(record) {
   const rawTime = record.update_time || record.updated_at
@@ -740,16 +729,15 @@ module.exports = {
   isOnline: isOnline,
   countItems: countItems,
   listHomeShelves: listHomeShelves,
-  listShelfItems: listShelfItems,
   listShelfItemsPage: listShelfItemsPage,
   queryShelfPage: queryShelfPage,
-  listItems: listItems,
   searchItems: searchItems,
   getPlayDetail: getPlayDetail,
   getWorkSummary: getWorkSummary,
   resolveStream: resolveStream,
   getImageHeaders: getImageHeaders,
   listContinueWatching: listContinueWatching,
+  listShelfResumePage: listShelfResumePage,
   listWatchHistory: listContinueWatching,
   getPlaybackBookmark: getPlaybackBookmark,
   reportProgress: reportProgress,

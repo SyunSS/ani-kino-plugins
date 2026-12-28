@@ -1,8 +1,8 @@
 {
   "id": "ani-kino-plugin-iptv",
   "name": "IPTV 直播源",
-  "version": "1.0.3",
-  "minVersion": "1.0.3",
+  "version": "1.0.4",
+  "minVersion": "1.0.4",
   "author": "wushuo894",
   "description": "订阅 M3U / M3U8 与 TXT 格式电视直播源，自动按分组生成频道书架、合并同名多线路，并由 libmpv 直接硬解播放。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",
