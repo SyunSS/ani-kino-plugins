@@ -3,12 +3,14 @@
  * 基于 Jikan v4 公开 REST API（https://api.jikan.moe/v4），免 API Key 开箱即用。
  */
 
+/** 读取配置中的 API 地址，去掉尾部斜杠后用于拼接接口路径。 */
 function getApiBase(cfg) {
   var base = (cfg && cfg.apiBase ? String(cfg.apiBase) : '').trim()
   if (!base) base = 'https://api.jikan.moe/v4'
   return base.replace(/\/+$/, '')
 }
 
+/** 通过宿主请求 Jikan JSON，并向调用方报告 HTTP 错误。 */
 function getJson(url, req) {
   var resp = anikino.http.request({
     method: 'GET',
@@ -23,12 +25,14 @@ function getJson(url, req) {
   return JSON.parse(resp.body || '{}')
 }
 
+/** 从发行时间中截取日期部分，忽略时区和具体时间。 */
 function parseDatePrefix(iso) {
   if (!iso) return ''
   var m = String(iso).match(/^(\d{4}-\d{2}-\d{2})/)
   return m ? m[1] : ''
 }
 
+/** 把 Jikan 的小时和分钟文本合并为整数分钟。 */
 function parseMinutes(dur) {
   if (!dur) return 0
   var s = String(dur)
@@ -37,6 +41,7 @@ function parseMinutes(dur) {
   return (hr ? parseInt(hr[1], 10) * 60 : 0) + (mn ? parseInt(mn[1], 10) : 0)
 }
 
+/** 根据首选语言挑选 MAL 标题，并保留日文原名。 */
 function pickTitle(item, cfg) {
   var def = (item.title || '').trim()
   var jp = (item.title_japanese || '').trim()
@@ -54,12 +59,14 @@ function pickTitle(item, cfg) {
   }
 }
 
+/** 优先从 JPEG 图组挑选大图，JPEG 图组缺失时使用 WebP 图组。 */
 function pickPoster(images) {
   if (!images) return ''
   var jpg = images.jpg || images.webp || {}
   return jpg.large_image_url || jpg.image_url || ''
 }
 
+/** 把 MAL 的发行类别映射为电影或剧集。 */
 function inferMediaType(malType, fallback) {
   var t = String(malType || '').toLowerCase()
   if (t === 'movie') return 'movie'

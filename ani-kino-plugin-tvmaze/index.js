@@ -4,12 +4,14 @@
  * 特色：欧美剧/英剧/综艺更新极快，支持完整分季、单集简介、首播日与单集高清剧照。
  */
 
+/** 读取配置中的 API 地址，去掉尾部斜杠后用于拼接接口路径。 */
 function getApiBase(cfg) {
   var base = (cfg && cfg.apiBase ? String(cfg.apiBase) : '').trim()
   if (!base) base = 'https://api.tvmaze.com'
   return base.replace(/\/+$/, '')
 }
 
+/** 通过宿主读取 TVmaze JSON，HTTP 失败时返回明确的错误。 */
 function getJson(url, req) {
   var resp = anikino.http.request({
     method: 'GET',
@@ -24,6 +26,7 @@ function getJson(url, req) {
   return JSON.parse(resp.body || 'null')
 }
 
+/** 把简介 HTML 转为纯文本，保留换行并处理常见实体。 */
 function stripHtml(raw) {
   if (!raw) return ''
   return String(raw)
@@ -36,12 +39,14 @@ function stripHtml(raw) {
     .trim()
 }
 
+/** 提取日期开头的四位年份，缺少有效年份时返回 0。 */
 function parseYear(dateStr) {
   if (!dateStr) return 0
   var m = String(dateStr).match(/^(\d{4})/)
   return m ? parseInt(m[1], 10) : 0
 }
 
+/** 优先选用原尺寸图片，缺失时使用中等尺寸。 */
 function pickImage(img) {
   if (!img) return ''
   return img.original || img.medium || ''

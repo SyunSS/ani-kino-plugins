@@ -675,6 +675,7 @@ function listContinueWatching(src, limit) {
 
 // 飞牛最近播放接口没有确认可用的媒体库筛选参数。复用短时记录快照，逐批筛选。
 const resumeSnapshots = new Map()
+/** 按原始续播快照分页，只对本批候选补查媒体库归属，并保留原始页偏移。 */
 function listShelfResumePage(src, shelfID, keyword, start) {
   const size = 50
   const key = JSON.stringify([src.id, src.url, src.activeLineId])

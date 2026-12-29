@@ -3,11 +3,13 @@
  * 基于官方 REST v1 接口（https://api.assrt.net/v1），国内直连，中文 ASS/SRT 覆盖丰富。
  */
 
+/** 读取配置中的 API 地址，去掉尾部斜杠后用于拼接接口路径。 */
 function getApiBase(cfg) {
   var base = (cfg && cfg.apiBase ? String(cfg.apiBase) : '').trim()
   return (base || 'https://api.assrt.net/v1').replace(/\/+$/, '')
 }
 
+/** 读取个人 Token，缺少凭据时提示先配置插件。 */
 function getToken(cfg) {
   var token = (cfg && cfg.token ? String(cfg.token) : '').trim()
   if (!token) {
@@ -16,6 +18,7 @@ function getToken(cfg) {
   return token
 }
 
+/** 同时检查 HTTP 状态和 Assrt 返回的业务状态。 */
 function getJson(url, req) {
   var resp = anikino.http.request({
     method: 'GET',

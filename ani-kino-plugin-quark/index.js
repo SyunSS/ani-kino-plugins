@@ -146,10 +146,12 @@ function stemOf(name) {
   return idx > 0 ? s.slice(0, idx) : s
 }
 
+/** 按扩展名识别可播放文件，跳过目录。 */
 function isVideoFile(f) {
   return f && !f.dir && Boolean(VIDEO_EXTS[extOf(f.file_name)])
 }
 
+/** 按支持的扩展名识别外挂字幕文件，跳过目录。 */
 function isSubtitleFile(f) {
   return f && !f.dir && Boolean(SUB_EXTS[extOf(f.file_name)])
 }
@@ -364,6 +366,7 @@ function episodeFileKey(src, itemID, episodeID) {
   return JSON.stringify([src.id, src.url, src.activeLineId, itemID, episodeID])
 }
 
+/** 使用文件 FID 标识分集，从文件名解析季集并附上已匹配的字幕。 */
 function quarkEpisode(itemID, entry, ordinal, subtitles) {
   const name = String(entry.file_name || '')
   const se = parseSeasonEpisode(name, ordinal)

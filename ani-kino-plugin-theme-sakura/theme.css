@@ -3,6 +3,7 @@
  * 风格定位：梦幻二次元追番氛围 · 樱粉紫丁香极光底色 + 内联 SVG 飘落花瓣纹理 + 樱粉渐变主按钮 + 圆润梦幻毛玻璃。
  */
 
+/* 浅色樱粉配色，选择器在切换主题时隔离变量。 */
 :root[data-plugin-theme="ani-kino-plugin-theme-sakura"] {
   --bg-canvas: #fbe8f1;
   --bg-surface: rgba(255, 245, 250, 0.84);
@@ -34,6 +35,7 @@
     var(--bg-canvas) !important;
 }
 
+/* 深色模式覆盖色板和应用背景，组件规则继续复用当前主题变量。 */
 :root[data-appearance="dark"][data-plugin-theme="ani-kino-plugin-theme-sakura"] {
   --bg-canvas: #150b1c;
   --bg-surface: rgba(38, 22, 50, 0.8);

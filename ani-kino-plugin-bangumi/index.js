@@ -15,6 +15,7 @@ function getApiBase(cfg) {
   return base.replace(/\/+$/, '')
 }
 
+/** 为公开和鉴权请求组装请求头，仅在提交 JSON 时设置内容类型。 */
 function buildHeaders(cfg, isJsonPost) {
   var headers = {
     Accept: 'application/json',
@@ -29,6 +30,7 @@ function buildHeaders(cfg, isJsonPost) {
   return headers
 }
 
+/** 通过宿主发起 Bangumi 请求，并把 HTTP 失败转为插件错误。 */
 function httpJson(method, url, req, bodyObj) {
   var opts = {
     method: method,
@@ -47,12 +49,14 @@ function httpJson(method, url, req, bodyObj) {
   return JSON.parse(resp.body || '{}')
 }
 
+/** 提取日期开头的四位年份，缺少有效年份时返回 0。 */
 function parseYear(dateStr) {
   if (!dateStr) return 0
   var m = String(dateStr).match(/^(\d{4})/)
   return m ? parseInt(m[1], 10) : 0
 }
 
+/** 按设置优先保留中文译名或原名，同时返回原始标题。 */
 function pickTitle(subject, cfg) {
   var cn = (subject.name_cn || '').trim()
   var orig = (subject.name || '').trim()
@@ -69,11 +73,13 @@ function pickTitle(subject, cfg) {
   }
 }
 
+/** 从大图到网格缩略图依次选择可用海报。 */
 function pickPoster(images) {
   if (!images) return ''
   return images.large || images.common || images.medium || images.grid || ''
 }
 
+/** 根据条目平台和类别识别电影或剧集，信息不足时沿用搜索类型。 */
 function inferMediaType(subject, fallbackType) {
   var platform = String(subject.platform || '').toLowerCase()
   if (platform.indexOf('剧场版') >= 0 || platform.indexOf('电影') >= 0 || platform === 'movie') {
@@ -89,6 +95,7 @@ function inferMediaType(subject, fallbackType) {
   return 'series'
 }
 
+/** 按别名查找资料框字段，兼容单个文本值和多值数组。 */
 function extractInfoboxValue(infobox, keys) {
   if (!Array.isArray(infobox)) return ''
   for (var i = 0; i < infobox.length; i++) {
@@ -114,6 +121,7 @@ function extractInfoboxValue(infobox, keys) {
   return ''
 }
 
+/** 把时分秒或带分钟单位的资料转换为宿主使用的分钟数。 */
 function parseMinutes(str) {
   if (!str) return 0
   var s = String(str)

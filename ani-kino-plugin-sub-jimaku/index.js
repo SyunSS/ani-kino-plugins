@@ -3,17 +3,20 @@
  * 基于 https://jimaku.cc/api：按番名检索条目，再列出该条目下的字幕文件。
  */
 
+/** 读取配置中的 API 地址，去掉尾部斜杠后用于拼接接口路径。 */
 function getApiBase(cfg) {
   var base = (cfg && cfg.apiBase ? String(cfg.apiBase) : '').trim()
   return (base || 'https://jimaku.cc/api').replace(/\/+$/, '')
 }
 
+/** 读取 Jimaku 账号 Key，供请求的 Authorization 头使用。 */
 function getKey(cfg) {
   var key = (cfg && cfg.apiKey ? String(cfg.apiKey) : '').trim()
   if (!key) throw new Error('请先在插件配置中填写 Jimaku API Key')
   return key
 }
 
+/** 读取经过鉴权的 Jimaku JSON，HTTP 失败时报告状态码。 */
 function getJson(url, req) {
   var resp = anikino.http.request({
     method: 'GET',
@@ -28,6 +31,7 @@ function getJson(url, req) {
   return JSON.parse(resp.body || 'null')
 }
 
+/** 先按番名查条目，再按集数读取前几个条目的字幕文件并返回直链。 */
 function search(req) {
   var q = (req.query || '').trim()
   if (!q) return []

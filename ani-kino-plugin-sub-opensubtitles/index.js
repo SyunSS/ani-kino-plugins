@@ -3,17 +3,20 @@
  * 基于官方 v1 API（https://api.opensubtitles.com/api/v1），欧美剧/电影/冷门老片覆盖最全。
  */
 
+/** 读取配置中的 API 地址，去掉尾部斜杠后用于拼接接口路径。 */
 function getApiBase(cfg) {
   var base = (cfg && cfg.apiBase ? String(cfg.apiBase) : '').trim()
   return (base || 'https://api.opensubtitles.com/api/v1').replace(/\/+$/, '')
 }
 
+/** 读取 OpenSubtitles 的 REST API Key。 */
 function getApiKey(cfg) {
   var key = (cfg && cfg.apiKey ? String(cfg.apiKey) : '').trim()
   if (!key) throw new Error('请先在插件配置中填写 OpenSubtitles API Key')
   return key
 }
 
+/** 按片名或 TMDB ID 检索，可加季集和语言条件，保留文件 ID 供下载。 */
 function search(req) {
   var q = (req.query || '').trim()
   if (!q && !req.tmdbId) return []
@@ -64,6 +67,7 @@ function search(req) {
   return out
 }
 
+/** 用候选文件 ID 换取下载链接，链接缺失时向宿主报告错误。 */
 function resolveDownload(req) {
   var fileId = parseInt(String(req.id || '').trim(), 10)
   if (!fileId || isNaN(fileId)) throw new Error('无效的 OpenSubtitles 文件 ID')

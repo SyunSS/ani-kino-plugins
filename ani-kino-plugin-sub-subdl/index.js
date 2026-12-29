@@ -3,11 +3,13 @@
  * 基于 https://api.subdl.com/api/v1/subtitles，返回 zip 字幕包，由宿主自动解压挂载。
  */
 
+/** 读取配置中的 API 地址，去掉尾部斜杠后用于拼接接口路径。 */
 function getApiBase(cfg) {
   var base = (cfg && cfg.apiBase ? String(cfg.apiBase) : '').trim()
   return (base || 'https://api.subdl.com/api/v1').replace(/\/+$/, '')
 }
 
+/** 按片名或 TMDB ID 检索影片及季集，返回由宿主处理的 ZIP 下载链接。 */
 function search(req) {
   var q = (req.query || '').trim()
   if (!q && !req.tmdbId) return []

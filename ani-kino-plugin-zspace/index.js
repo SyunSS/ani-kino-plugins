@@ -657,6 +657,7 @@ function collectionLibraryIDs(src, shelfID, candidates) {
         matches.add(id)
         continue
       }
+      // 作品可能位于子目录中，按父节点复用祖先查询确认媒体库归属。
       const origin = parent || id
       if (!parents.has(origin)) {
         try {

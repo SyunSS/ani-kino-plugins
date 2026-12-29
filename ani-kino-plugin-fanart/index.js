@@ -12,6 +12,7 @@ function getApiBase(cfg) {
   return base.replace(/\/+$/, '')
 }
 
+/** 复用 Fanart.tv 与 TMDB 的 JSON 请求逻辑，并合并各服务需要的请求头。 */
 function httpGetJson(url, req, extraHeaders) {
   var headers = { Accept: 'application/json' }
   if (extraHeaders) {
@@ -32,6 +33,7 @@ function httpGetJson(url, req, extraHeaders) {
   return JSON.parse(resp.body || '{}')
 }
 
+/** 可选地请求 TMDB，用片名查找匹配所需的外部 ID。 */
 function tmdbGet(path, req) {
   var key = (req.config && req.config.tmdbApiKey ? String(req.config.tmdbApiKey) : '').trim()
   if (!key) return null
@@ -42,6 +44,7 @@ function tmdbGet(path, req) {
   return httpGetJson(url, req, headers)
 }
 
+/** 凭项目 Key 请求艺术图，配置个人 Client Key 时同时传入。 */
 function fanartGet(path, req) {
   var cfg = req.config || {}
   var apiKey = (cfg.apiKey ? String(cfg.apiKey) : '').trim()
@@ -60,6 +63,7 @@ function fanartGet(path, req) {
   }
 }
 
+/** 按首选语言和备用语言对艺术图打分。 */
 function langScore(lang, prefLang) {
   var l = String(lang || '').trim().toLowerCase()
   var pref = String(prefLang || 'zh').split('-')[0].toLowerCase()
@@ -71,6 +75,7 @@ function langScore(lang, prefLang) {
   return 80
 }
 
+/** 复制后排序，优先比较语言偏好，再比较点赞数。 */
 function sortArtworks(list, prefLang, preferNoLang) {
   if (!Array.isArray(list) || list.length === 0) return []
   var copy = list.slice()
@@ -85,6 +90,7 @@ function sortArtworks(list, prefLang, preferNoLang) {
   return copy
 }
 
+/** 按图片类别顺序返回首个可用 URL。 */
 function pickFirstUrl(lists, prefLang, preferNoLang) {
   for (var i = 0; i < lists.length; i++) {
     var sorted = sortArtworks(lists[i], prefLang, preferNoLang)
@@ -95,6 +101,7 @@ function pickFirstUrl(lists, prefLang, preferNoLang) {
   return ''
 }
 
+/** 按图片类别和排序结果收集有限数量的 URL，并去重。 */
 function pickMultipleUrls(lists, prefLang, preferNoLang, limit) {
   var out = []
   var seen = {}

@@ -3,6 +3,7 @@
  * 风格定位：高端私人影院 · 黑曜石底色 + 香槟鎏金描边 + 金属渐变主按钮 + 影院暗纹氛围背景。
  */
 
+/* 浅色暖金配色，选择器在切换主题时隔离变量。 */
 :root[data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] {
   --bg-canvas: #f4ede1;
   --bg-surface: rgba(255, 250, 240, 0.84);
@@ -40,6 +41,7 @@
     var(--bg-canvas) !important;
 }
 
+/* 深色模式覆盖色板和应用背景，组件规则继续复用当前主题变量。 */
 :root[data-appearance="dark"][data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] {
   --bg-canvas: #080705;
   --bg-surface: rgba(26, 21, 14, 0.82);

@@ -9,6 +9,7 @@ function getEndpoint(cfg) {
   return u || 'https://graphql.anilist.co'
 }
 
+/** 通过宿主发送 GraphQL 查询，同时检查 HTTP 状态和 GraphQL errors。 */
 function gqlRequest(query, variables, req) {
   var resp = anikino.http.request({
     method: 'POST',
@@ -31,6 +32,7 @@ function gqlRequest(query, variables, req) {
   return parsed.data || {}
 }
 
+/** 把简介 HTML 转为纯文本，保留换行并处理常见实体。 */
 function stripHtml(raw) {
   if (!raw) return ''
   return String(raw)
@@ -44,6 +46,7 @@ function stripHtml(raw) {
     .trim()
 }
 
+/** 把 AniList 的日期对象转成日期字符串，缺失月或日时使用 01。 */
 function formatDate(d) {
   if (!d || !d.year) return ''
   var y = String(d.year)
@@ -52,6 +55,7 @@ function formatDate(d) {
   return y + '-' + m + '-' + day
 }
 
+/** 按配置选择主标题，原名优先使用 native 字段。 */
 function pickTitle(titleObj, cfg) {
   if (!titleObj) return { title: '', originalTitle: '' }
   var nativeTitle = (titleObj.native || '').trim()
@@ -70,6 +74,7 @@ function pickTitle(titleObj, cfg) {
   }
 }
 
+/** 把 AniList 的番剧格式映射为宿主的 movie 或 series。 */
 function inferMediaType(format, fallback) {
   if (format === 'MOVIE') return 'movie'
   if (format === 'TV' || format === 'TV_SHORT' || format === 'ONA' || format === 'OVA' || format === 'SPECIAL') {

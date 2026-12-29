@@ -10,11 +10,13 @@ function getApiBase(cfg) {
   return base.replace(/\/+$/, '')
 }
 
+/** 读取 TVDB 翻译语言代码，缺省使用简体中文。 */
 function getLangCode(cfg) {
   var l = (cfg && cfg.language ? String(cfg.language) : 'zho').trim().toLowerCase()
   return l || 'zho'
 }
 
+/** 复用尚在本地有效期内的登录令牌，必要时使用插件配置重新登录。 */
 function getToken(req, forceRefresh) {
   var cfg = req.config || {}
   var apiKey = (cfg.apiKey ? String(cfg.apiKey) : '').trim()
@@ -63,6 +65,7 @@ function getToken(req, forceRefresh) {
   return token
 }
 
+/** 读取 TVDB 数据，收到 401 后刷新会话并重试一次。 */
 function tvdbGet(path, req) {
   var base = getApiBase(req.config)
   var token = getToken(req, false)
@@ -96,12 +99,14 @@ function tvdbGet(path, req) {
   return parsed.data
 }
 
+/** 提取日期开头的四位年份，缺少有效年份时返回 0。 */
 function parseYear(dateStr) {
   if (!dateStr) return 0
   var m = String(dateStr).match(/^(\d{4})/)
   return m ? parseInt(m[1], 10) : 0
 }
 
+/** 优先选择指定语言的译文，再按备用语言顺序回退。 */
 function pickTranslation(mapObj, lang) {
   if (!mapObj || typeof mapObj !== 'object') return ''
   return (
@@ -115,6 +120,7 @@ function pickTranslation(mapObj, lang) {
   )
 }
 
+/** 规范化 TVDB 艺术图地址，保留已完整的 HTTP 或 HTTPS URL。 */
 function fixImageUrl(raw) {
   if (!raw) return ''
   var s = String(raw).trim()
