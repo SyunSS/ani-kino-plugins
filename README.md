@@ -72,4 +72,4 @@
 pnpm build
 ```
 
-生成的 `.akpkg` 位于 `dist/`。打包会重新生成该目录，并排除插件根目录下的 `.kv.json` 和 `.config.json`。导入测试后，可通过打 `v*` 标签或手动运行 **Release Plugins** 工作流发布。商店索引维护在独立仓库。 [ani-kino-plugins-sources](https://github.com/wushuo894/ani-kino-plugins-sources)
+生成的 `.akpkg` 位于 `dist/`。打包会重新生成该目录，并排除插件根目录下的 `.kv.json` 和 `.config.json`。导入测试后，手动运行 **Release Plugins** 工作流。工作流读取各插件包内的 `plugin.json`，按 `version` 分组发布到对应的 `v<version>` 标签。包发布后，再更新对应的商店索引版本。 [ani-kino-plugins-sources](https://github.com/wushuo894/ani-kino-plugins-sources)
