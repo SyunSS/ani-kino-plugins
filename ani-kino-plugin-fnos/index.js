@@ -116,7 +116,6 @@ function doRequest(src, method, path, opts) {
     body: bodyStr,
     timeoutMs: opts.timeoutMs || 15000,
     skipTlsVerify: Boolean(src && src.skipTlsVerify),
-    proxyUrl: String((src && src.proxyUrl) || ''),
   })
   const parsed = parseJSONSafe(resp.body)
   return { status: resp.status, headers: resp.headers || {}, data: parsed, rawBody: resp.body }
