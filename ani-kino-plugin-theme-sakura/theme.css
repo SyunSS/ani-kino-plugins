@@ -27,7 +27,8 @@
   --accent-border: rgba(236, 72, 153, 0.44);
 }
 
-:root[data-plugin-theme="ani-kino-plugin-theme-sakura"] .app-shell {
+/* 主题背景只绘制在浏览界面，播放时让底层视频窗口透出。 */
+:root[data-plugin-theme="ani-kino-plugin-theme-sakura"] .app-shell:not(.player-mode) {
   background:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cg fill='%23ec4899' fill-opacity='0.11'%3E%3Cellipse cx='42' cy='38' rx='7' ry='4' transform='rotate(-28 42 38)'/%3E%3Cellipse cx='168' cy='62' rx='6' ry='3.5' transform='rotate(34 168 62)'/%3E%3Cellipse cx='96' cy='142' rx='8' ry='4.2' transform='rotate(-18 96 142)'/%3E%3Cellipse cx='192' cy='184' rx='5.5' ry='3' transform='rotate(46 192 184)'/%3E%3Cellipse cx='24' cy='176' rx='6.5' ry='3.5' transform='rotate(20 24 176)'/%3E%3C/g%3E%3C/svg%3E"),
     radial-gradient(ellipse 78% 60% at 10% -6%, rgba(244, 114, 182, 0.34), transparent 58%),
@@ -59,7 +60,7 @@
   --accent-border: rgba(244, 114, 182, 0.52);
 }
 
-:root[data-appearance="dark"][data-plugin-theme="ani-kino-plugin-theme-sakura"] .app-shell {
+:root[data-appearance="dark"][data-plugin-theme="ani-kino-plugin-theme-sakura"] .app-shell:not(.player-mode) {
   background:
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cg fill='%23f472b6' fill-opacity='0.14'%3E%3Cellipse cx='42' cy='38' rx='7' ry='4' transform='rotate(-28 42 38)'/%3E%3Cellipse cx='168' cy='62' rx='6' ry='3.5' transform='rotate(34 168 62)'/%3E%3Cellipse cx='96' cy='142' rx='8' ry='4.2' transform='rotate(-18 96 142)'/%3E%3Cellipse cx='192' cy='184' rx='5.5' ry='3' transform='rotate(46 192 184)'/%3E%3Cellipse cx='24' cy='176' rx='6.5' ry='3.5' transform='rotate(20 24 176)'/%3E%3C/g%3E%3C/svg%3E"),
     radial-gradient(ellipse 75% 58% at 12% -5%, rgba(244, 114, 182, 0.28), transparent 58%),

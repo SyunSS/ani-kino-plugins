@@ -27,7 +27,8 @@
   --accent-border: rgba(217, 138, 12, 0.48);
 }
 
-:root[data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] .app-shell {
+/* 主题背景只绘制在浏览界面，播放时让底层视频窗口透出。 */
+:root[data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] .app-shell:not(.player-mode) {
   background:
     radial-gradient(ellipse 75% 58% at 12% -5%, rgba(245, 185, 66, 0.24), transparent 60%),
     radial-gradient(ellipse 65% 52% at 92% 105%, rgba(180, 108, 18, 0.18), transparent 62%),
@@ -65,7 +66,7 @@
   --accent-border: rgba(245, 192, 78, 0.52);
 }
 
-:root[data-appearance="dark"][data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] .app-shell {
+:root[data-appearance="dark"][data-plugin-theme="ani-kino-plugin-theme-cinema-gold"] .app-shell:not(.player-mode) {
   background:
     radial-gradient(ellipse 72% 55% at 14% -4%, rgba(245, 192, 78, 0.2), transparent 58%),
     radial-gradient(ellipse 62% 50% at 90% 104%, rgba(196, 124, 24, 0.18), transparent 60%),
