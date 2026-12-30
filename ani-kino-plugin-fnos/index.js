@@ -181,6 +181,12 @@ function ensureToken(src, forceRefresh) {
   return login(src)
 }
 
+/** 判断原生接口是否拒绝请求签名，区别于普通业务错误。 */
+function isInvalidSignature(res) {
+  const message = res.data && (res.data.msg || res.data.message)
+  return String(message || '').trim().toLowerCase() === 'invalid sign'
+}
+
 /**
  * 发起带鉴权的飞牛 API 请求；会话校验失败时使用账号密码重新登录一次。
  * @param {object} src 播放源配置
@@ -202,11 +208,14 @@ function authedRequest(src, method, path, opts, fallbackPath) {
     return doRequest(src, method, path, requestOpts)
   }
   let res = request()
-  const errorMessage = String((res.data && (res.data.msg || res.data.message)) || '').trim().toLowerCase()
   if (res.status === 401 || (res.data && (res.data.code === 401 || res.data.code === 10001)) ||
-      errorMessage === 'invalid sign') {
+      isInvalidSignature(res)) {
     token = ensureToken(src, true)
     res = request()
+  }
+  // 重新登录后仍被拒绝，提示用户使用飞牛影视的官方第三方接口。
+  if (isInvalidSignature(res)) {
+    throw new Error('飞牛已登录，但原生影视接口拒绝读取（invalid sign）。请填写飞牛影视第三方兼容服务地址，默认端口为 8005。')
   }
   if (res.status === 404 && opts && opts.allowMissing) return undefined
   if (res.status >= 400) {
