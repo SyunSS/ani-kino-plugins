@@ -1,7 +1,7 @@
 {
   "id": "ani-kino-plugin-bangumi",
   "name": "Bangumi 番组计划",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "minVersion": "0.1.0",
   "supportsServer": true,
   "minServerVersion": "0.1.0",

@@ -2,6 +2,7 @@
   "name": "ani-kino-plugins",
   "private": true,
   "scripts": {
+    "test": "node --test",
     "build": "node scripts/pack.mjs"
   }
 }

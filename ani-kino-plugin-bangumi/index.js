@@ -134,9 +134,12 @@ function parseMinutes(str) {
   return num ? parseInt(num[1], 10) : 0
 }
 
-/**
- * 搜索候选作品
- */
+/** 统一大小写和空白，保留季号、标点及副标题以区分正片和衍生节目。 */
+function normalizeTitle(title) {
+  return String(title || '').trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+/** 搜索候选作品，优先返回标题和年份都匹配的条目。 */
 function search(req) {
   var query = (req.query || '').trim()
   if (!query) return []
@@ -146,8 +149,8 @@ function search(req) {
   var filter = {
     type: [2, 6],
   }
-  if (req.year && Number(req.year) > 1900) {
-    var yr = Number(req.year)
+  var yr = Number(req.year)
+  if (yr > 1900) {
     filter.air_date = ['>=' + (yr - 1) + '-01-01', '<=' + (yr + 1) + '-12-31']
   }
 
@@ -167,13 +170,17 @@ function search(req) {
     list = Array.isArray(data.data) ? data.data : []
   }
 
-  var results = []
+  // 自动刮削采用首条候选。匹配时同时看中文名和原名，不受显示语言设置影响。
+  var keyword = normalizeTitle(query)
+  var exactYear = []
+  var exactTitle = []
+  var others = []
   for (var i = 0; i < list.length; i++) {
     var s = list[i]
     if (!s || !s.id) continue
     var names = pickTitle(s, req.config)
     var aired = (s.date || '').trim()
-    results.push({
+    var item = {
       externalId: String(s.id),
       mediaType: inferMediaType(s, req.mediaType),
       title: names.title,
@@ -183,9 +190,16 @@ function search(req) {
       overview: (s.summary || '').trim(),
       rating: Number(s.rating && s.rating.score ? s.rating.score : s.score || 0),
       posterUrl: pickPoster(s.images) || (s.image || ''),
-    })
+    }
+    if (normalizeTitle(s.name_cn) === keyword || normalizeTitle(s.name) === keyword) {
+      if (yr > 1900 && item.year === yr) exactYear.push(item)
+      else exactTitle.push(item)
+    } else {
+      others.push(item)
+    }
   }
-  return results
+  // 同一组保持 Bangumi 的相关性顺序，未精确匹配时仍能按原排序手动选择。
+  return exactYear.concat(exactTitle, others)
 }
 
 /**

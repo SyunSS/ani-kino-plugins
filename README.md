@@ -27,7 +27,7 @@
 | 插件 | 配置 | 适用内容 |
 | --- | --- | --- |
 | [AniList](./ani-kino-plugin-anilist) | 无需 Key，可选标题语言和 GraphQL 地址 | 动漫及剧场版，支持横幅、角色和声优。 |
-| [Bangumi](./ani-kino-plugin-bangumi) | Access Token 可选，可设主标题优先使用原名 | 动漫及影视条目，支持中文译名、角色和分集资料。 |
+| [Bangumi](./ani-kino-plugin-bangumi) | Access Token 可选，可设主标题优先使用原名 | 优先匹配完整中文名或原名，同名时优先匹配年份。支持角色和分集资料。 |
 | [Fanart.tv](./ani-kino-plugin-fanart) | 需要项目 API Key。个人 Client Key 和用于片名搜索的 TMDB 凭据可选 | 海报、背景图、ClearLogo。可直接使用 TMDB 或 TVDB ID。 |
 | [MyAnimeList](./ani-kino-plugin-mal) | 通过 Jikan 公共 API 使用，无需 Key，可选标题语言 | 动漫评分、标题、声优和分集资料。 |
 | [TheTVDB](./ani-kino-plugin-tvdb) | 需要 v4 API Key。按账号要求填写 PIN，可选翻译语言 | 剧集和电影的分季分集、译文与图片。 |
@@ -39,7 +39,7 @@
 | --- | --- | --- |
 | [Assrt 伪射手](./ani-kino-plugin-sub-assrt) | 个人 API Token | 按片名检索，选中后优先使用字幕文件直链，否则使用整包链接。 |
 | [Jimaku](./ani-kino-plugin-sub-jimaku) | 账号 API Key | 先查日漫条目，再查指定集的日语字幕文件，搜索结果携带下载链接。 |
-| [OpenSubtitles](./ani-kino-plugin-sub-opensubtitles) | REST API Key，语言默认 `zh-cn,zh-tw,en,ja` | 支持片名、TMDB ID 和季集筛选，选中后用文件 ID 获取下载链接。 |
+| [OpenSubtitles](./ani-kino-plugin-sub-opensubtitles) | REST API Key，语言默认 `zh-cn,zh-tw,en,ja` | 支持按片名或 TMDB ID 检索。剧集使用整部剧的 ID 和季集号，电影忽略季集号。 |
 | [SubDL](./ani-kino-plugin-sub-subdl) | API Key，语言默认 `ZH,EN` | 支持片名、TMDB ID、季集和影片类型，宿主从 ZIP 中匹配字幕文件。 |
 
 ### 主题
@@ -64,7 +64,9 @@
 
 宿主提供 `anikino.http.request(opts)`、`anikino.http.failStatus(code, message)`、`anikino.kv`、`anikino.imageProxyUrl(sourceId, rawUrl)`、`anikino.crypto` 和 `anikino.log`。HTTP 请求使用宿主的代理设置。插件通过 `req.config` 读取刮削或字幕配置，通过 `src` 读取播放源配置。日志中避免输出账号密码、Cookie、Token、API Key 或含凭据的 URL。
 
-## 本地打包
+## 本地测试与打包
+
+运行 `pnpm test` 可离线测试飞牛兼容接口的时长转换、Bangumi 候选排序和 OpenSubtitles 的检索参数。测试使用模拟响应，无需账号或 API Key。
 
 需要 Node.js 和系统的 `zip` 命令。可用 `node scripts/pack.mjs` 或：
 

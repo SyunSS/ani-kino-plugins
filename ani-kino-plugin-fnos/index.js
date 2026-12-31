@@ -888,10 +888,12 @@ function compatibilityItem(src, raw, libraryID) {
   // 飞牛兼容接口按 tag 定位图片。仅有作品 ID 和图片类型时，封面会返回 404。
   const poster = tags.Primary ? compatibilityQuery(itemPath + '/Images/Primary', { tag: tags.Primary }) : ''
   const backdropTag = (raw.BackdropImageTags || [])[0] || tags.Backdrop
+  // 作品时长按整数分钟传给宿主，每分钟 6 亿 ticks。分集时长与续播位置仍使用秒。
+  const ticks = Number(raw.RunTimeTicks)
   return mapMediaItem(src, {
     guid: raw.Id, title: raw.Name, type: raw.Type, original_title: raw.OriginalTitle,
     overview: raw.Overview, vote_average: raw.CommunityRating, year: raw.ProductionYear, release_date: raw.PremiereDate,
-    runtime: Number(raw.RunTimeTicks || 0) / 10000000,
+    runtime: Number.isFinite(ticks) && ticks > 0 ? Math.round(ticks / 600000000) : 0,
     genres: raw.Genres, tmdb_id: raw.ProviderIds && raw.ProviderIds.Tmdb,
     poster: poster,
     // 飞牛的兼容入口通过 tag 定位背景图，不接受 /Backdrop/0 路径。

@@ -19,17 +19,23 @@ function getApiKey(cfg) {
 /** 按片名或 TMDB ID 检索，可加季集和语言条件，保留文件 ID 供下载。 */
 function search(req) {
   var q = (req.query || '').trim()
-  if (!q && !req.tmdbId) return []
+  var tmdbId = Number(req.tmdbId)
+  var hasId = Number.isInteger(tmdbId) && tmdbId > 0
+  if (!q && !hasId) return []
 
   var key = getApiKey(req.config)
   var base = getApiBase(req.config)
   var langs = (req.config && req.config.languages ? String(req.config.languages) : 'zh-cn,zh-tw,en,ja').trim()
 
+  // 宿主传入作品级 ID。电影可能附带占位季集号，仅在缺少媒体类型时根据季集推断。
+  var season = Number(req.season)
+  var episode = Math.round(Number(req.episode))
+  var isSeries = req.mediaType === 'series' || (!req.mediaType && (season > 0 || episode > 0))
   var params = []
   if (q) params.push('query=' + encodeURIComponent(q))
-  if (req.tmdbId && Number(req.tmdbId) > 0) params.push('tmdb_id=' + Number(req.tmdbId))
-  if (req.season && Number(req.season) > 0) params.push('season_number=' + Number(req.season))
-  if (req.episode && Number(req.episode) > 0) params.push('episode_number=' + Math.round(Number(req.episode)))
+  if (hasId) params.push((isSeries ? 'parent_tmdb_id=' : 'tmdb_id=') + tmdbId)
+  if (isSeries && season > 0) params.push('season_number=' + season)
+  if (isSeries && episode > 0) params.push('episode_number=' + episode)
   if (langs) params.push('languages=' + encodeURIComponent(langs))
 
   var resp = anikino.http.request({
