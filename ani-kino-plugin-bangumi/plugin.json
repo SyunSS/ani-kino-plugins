@@ -1,8 +1,10 @@
 {
   "id": "ani-kino-plugin-bangumi",
   "name": "Bangumi 番组计划",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "minVersion": "0.1.0",
+  "supportsServer": true,
+  "minServerVersion": "0.1.0",
   "author": "wushuo894",
   "description": "接入 Bangumi（番组计划）官方 v0 API 进行动漫与三次元影视刮削，国内直连免 API Key，支持精准中文译名、角色声优与全集标题简介。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",

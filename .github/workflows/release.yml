@@ -2,6 +2,8 @@ name: Release Plugins
 
 on:
   workflow_dispatch:
+  push:
+    tags: ['v*']
 
 permissions:
   contents: write
@@ -44,8 +46,18 @@ jobs:
             groups["$version"]+="$package"$'\n'
           done
 
+          requested_version="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_EVENT_NAME" == push && -z "${groups[$requested_version]:-}" ]]; then
+            echo "未找到与标签 $GITHUB_REF_NAME 对应的插件包"
+            exit 1
+          fi
+
           for version in "${!groups[@]}"; do
             tag="v$version"
+            # 推送版本标签时只发布同版本附件，保留其他版本的发布包。
+            if [[ "$GITHUB_EVENT_NAME" == push && "$tag" != "$GITHUB_REF_NAME" ]]; then
+              continue
+            fi
             mapfile -t files < <(printf '%s' "${groups[$version]}")
             echo "发布 $tag（共 ${#files[@]} 个插件包）"
             if gh release view "$tag" >/dev/null 2>&1; then

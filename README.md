@@ -4,7 +4,7 @@
 
 ## 安装和配置
 
-在 AniKino 打开 **设置 → 插件与商店**，从商店安装，或从 [插件发布页](https://github.com/wushuo894/ani-kino-plugins/releases) 下载对应的 `.akpkg`，点击「导入本地插件」。每个包的 `plugin.json` 中，`version` 是插件版本，`minVersion` 是最低 AniKino 版本。
+在 AniKino 打开 **设置 → 插件与商店**，从商店安装，或从 [插件发布页](https://github.com/wushuo894/ani-kino-plugins/releases) 下载对应的 `.akpkg`，点击「导入本地插件」。每个包的 `plugin.json` 中，`version` 是插件版本，`minVersion` 是最低 AniKino 版本。刮削插件也可以在 AniKinoServer 的「设置 → 刮削与插件」安装。
 
 - **播放源**：启用插件后，在「播放源管理 → 添加播放源」选择对应类型并测试连接。地址、账号等按播放源分别填写。
 - **刮削**：在已安装插件的「插件参数配置」中填写需要的凭据，再在「刮削与媒体」中启用。单个媒体库的刮削源及优先级在播放源管理中配置。
@@ -51,7 +51,7 @@
 
 ## 开发约定
 
-每个插件在独立的 `ani-kino-plugin-*` 目录中维护。`plugin.json` 声明插件类型、入口、最低宿主版本和配置字段。脚本通过 `module.exports` 提供同步钩子，主题通过 `style` 指向 CSS。带有网络请求的脚本需声明 `permissions: ["http"]`。可提供 `icon.svg` 或 `icon.png`。
+每个插件在独立的 `ani-kino-plugin-*` 目录中维护。清单的 `supportsServer` 声明是否支持 AniKinoServer，`minServerVersion` 声明最低服务器版本。现有刮削插件支持 AniKinoServer 0.1.0 起的版本。`plugin.json` 声明插件类型、入口、最低宿主版本和配置字段。脚本通过 `module.exports` 提供同步钩子，主题通过 `style` 指向 CSS。带有网络请求的脚本需声明 `permissions: ["http"]`。可提供 `icon.svg` 或 `icon.png`。
 
 | 类型 | 入口约定 |
 | --- | --- |
@@ -72,4 +72,4 @@
 pnpm build
 ```
 
-生成的 `.akpkg` 位于 `dist/`。打包会重新生成该目录，并排除插件根目录下的 `.kv.json` 和 `.config.json`。导入测试后，手动运行 **Release Plugins** 工作流。工作流读取各插件包内的 `plugin.json`，按 `version` 分组发布到对应的 `v<version>` 标签。包发布后，再更新对应的商店索引版本。 [ani-kino-plugins-sources](https://github.com/wushuo894/ani-kino-plugins-sources)
+生成的 `.akpkg` 位于 `dist/`。打包会重新生成该目录，并排除插件根目录下的 `.kv.json` 和 `.config.json`。导入测试后，可推送 `v<version>` 标签发布同版本的插件包，也可以手动运行 **Release Plugins** 工作流按各插件清单版本分组发布。确认发布附件可下载后，再更新商店索引。 [ani-kino-plugins-sources](https://github.com/wushuo894/ani-kino-plugins-sources)

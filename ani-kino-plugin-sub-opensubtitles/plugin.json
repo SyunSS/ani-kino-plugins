@@ -1,8 +1,9 @@
 {
   "id": "ani-kino-plugin-sub-opensubtitles",
   "name": "OpenSubtitles",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "minVersion": "0.1.0",
+  "supportsServer": false,
   "author": "wushuo894",
   "description": "接入 OpenSubtitles 官方 REST v1 API，全球最大多语种字幕库，支持按片名、TMDB ID 与季集精准检索中/英/日外挂字幕。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",

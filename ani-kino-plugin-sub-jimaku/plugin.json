@@ -1,8 +1,9 @@
 {
   "id": "ani-kino-plugin-sub-jimaku",
   "name": "Jimaku 日漫字幕",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "minVersion": "0.1.0",
+  "supportsServer": false,
   "author": "wushuo894",
   "description": "接入 Jimaku.cc 官方 API，日漫日语原文字幕库，可按番名检索并配合 AI 翻译生成中日双语字幕。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",

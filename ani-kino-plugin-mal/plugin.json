@@ -1,8 +1,10 @@
 {
   "id": "ani-kino-plugin-mal",
   "name": "MyAnimeList (Jikan)",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "minVersion": "0.1.0",
+  "supportsServer": true,
+  "minServerVersion": "0.1.0",
   "author": "wushuo894",
   "description": "通过 Jikan v4 官方公开接口接入 MyAnimeList，免 API Key 开箱即用，提供权威社区评分、日/英标题、声优表与分集标题。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",

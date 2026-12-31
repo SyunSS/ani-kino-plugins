@@ -1,8 +1,10 @@
 {
   "id": "ani-kino-plugin-tvdb",
   "name": "TheTVDB (v4)",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "minVersion": "0.1.0",
+  "supportsServer": true,
+  "minServerVersion": "0.1.0",
   "author": "wushuo894",
   "description": "接入 TheTVDB 官方 v4 API，支持欧美剧、长篇动漫与电影的规范分季分集、中文翻译、高清背景剧照、ClearLogo 与演职员信息。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",

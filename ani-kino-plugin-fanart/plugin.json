@@ -1,8 +1,10 @@
 {
   "id": "ani-kino-plugin-fanart",
   "name": "Fanart.tv",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "minVersion": "0.1.0",
+  "supportsServer": true,
+  "minServerVersion": "0.1.0",
   "author": "wushuo894",
   "description": "接入 Fanart.tv 官方 v3 API，专精拉取高清无字 ClearLogo、高分辨率背景剧照（Fanart）与精致海报，适合配合仅更新图片或高质量封面美化。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",

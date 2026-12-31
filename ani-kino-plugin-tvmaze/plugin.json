@@ -1,8 +1,10 @@
 {
   "id": "ani-kino-plugin-tvmaze",
   "name": "TVmaze",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "minVersion": "0.1.0",
+  "supportsServer": true,
+  "minServerVersion": "0.1.0",
   "author": "wushuo894",
   "description": "接入 TVmaze 官方公开 API，免 API Key 开箱即用，专注欧美剧、英剧与综艺元数据、全部分集简介及高清单集剧照。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",

@@ -19,6 +19,18 @@ for (const entry of entries) {
   if (!existsSync(manifestPath)) continue
 
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf-8'))
+  // 服务端兼容字段随包发布，防止把格式错误的声明写入插件市场。
+  if ('supportsServer' in manifest && typeof manifest.supportsServer !== 'boolean') {
+    throw new Error(`${entry.name}: supportsServer 必须为布尔值`)
+  }
+  if ('minServerVersion' in manifest && (
+    manifest.supportsServer !== true ||
+    typeof manifest.minServerVersion !== 'string' ||
+    !/^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.test(manifest.minServerVersion)
+  )) {
+    throw new Error(`${entry.name}: minServerVersion 需要服务器支持声明及有效版本号`)
+  }
+
   const id = (manifest.id || entry.name).trim()
   const outFile = join(distDir, `${id}.akpkg`)
 

@@ -1,8 +1,10 @@
 {
   "id": "ani-kino-plugin-anilist",
   "name": "AniList",
-  "version": "1.0.0",
+  "version": "1.0.13",
   "minVersion": "0.1.0",
+  "supportsServer": true,
+  "minServerVersion": "0.1.0",
   "author": "wushuo894",
   "description": "接入 AniList 官方 GraphQL API，免 API Key 开箱即用，提供动漫与剧场版元数据、高清横幅剧照（Banner）、角色声优与评分。",
   "homepage": "https://github.com/wushuo894/ani-kino-plugins",
