@@ -168,11 +168,31 @@ function login(src) {
 const NATIVE_SIGN_KEY = 'NDzZTVxnRKP8Z0jXg1VAMonaG8akvh'
 const NATIVE_SIGN_SECRET = '16CCEB3D-AB42-077D-36A1-F355324E4237'
 const nativeMediaCache = new Map()
+const nativeUnsupportedSources = new Set()
+
+function validJSON(text) {
+  try {
+    JSON.parse(text)
+    return true
+  } catch (_) {
+    return false
+  }
+}
+
+function nativeSourceKey(src) {
+  return String(src.id || src.url)
+}
+
+function nativeError(message, result, unsupported) {
+  const error = new Error(message)
+  error.nativeUnsupported = Boolean(unsupported)
+  return error
+}
 
 /** 原生接口用路径、正文散列和毫秒时间戳签名，登录与回传均需经过这一层。 */
 function nativeSignHeaders(src, method, path, json, token, timeoutMs) {
   const basePath = normalizeBaseURL(src).replace(/^https?:\/\/[^/]+/i, '')
-  const signPath = (basePath + path).replace(/\/+/g, '/')
+  const signPath = (basePath + path).split('?')[0].replace(/\/+/g, '/')
   const body = json === undefined ? '' : JSON.stringify(json)
   const nonce = String(Math.floor(Math.random() * 900000) + 100000)
   const timestamp = Date.now()
@@ -182,7 +202,7 @@ function nativeSignHeaders(src, method, path, json, token, timeoutMs) {
   ].join('_'))
   const headers = buildAuthHeaders(token)
   headers['Authx'] = 'nonce=' + nonce + '&timestamp=' + timestamp + '&sign=' + sign
-  if (token) headers['Cookie'] = 'mode=relay; fnos-token=' + token
+  if (token) headers['Cookie'] = 'mode=relay; token=' + token + '; Trim-MC-token=' + token + '; fnos-token=' + token
   else headers['Cookie'] = 'mode=relay'
   return doRequest(src, method, normalizeBaseURL(src) + path, {
     headers: headers,
@@ -222,6 +242,13 @@ function nativeToken(src, renew) {
     const cached = anikino.kv.get(key)
     if (cached) return cached
     if (src && src.token) return src.token
+    const compat = anikino.kv.get(compatibilitySessionKey(src))
+    if (compat && compat !== 'native') {
+      try {
+        const token = JSON.parse(compat).token
+        if (token) return token
+      } catch (_) {}
+    }
   }
   return nativeLogin(src)
 }
@@ -235,13 +262,98 @@ function nativeSignedCall(src, method, path, json, allowMissing, timeoutMs) {
     token = nativeToken(src, true)
     result = send()
   }
-  if (allowMissing && result.status === 404) return {}
+  const raw = String(result.rawBody || '').trim()
+  const valid = raw === '' || validJSON(raw)
   const code = result.data && result.data.code
-  if (result.status >= 400 || (code !== undefined && code !== 0 && code !== 200)) {
+  const missing = result.status === 404 || result.status === 405
+  if (allowMissing && missing) return {}
+  if (missing || result.status >= 400 || !valid ||
+      (code != null && ![0, 200, 204].includes(Number(code)))) {
     const message = (result.data && (result.data.msg || result.data.message)) || ('HTTP ' + result.status)
-    throw new Error('飞牛原生接口请求失败：' + message)
+    throw nativeError('飞牛原生接口请求失败：' + message, result, missing || !valid)
   }
   return result.data && result.data.data !== undefined ? result.data.data : result.data
+}
+
+function compactGuid(value) {
+  const text = String(value || '').trim().toLowerCase()
+  return /^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.test(text) ? text.replace(/-/g, '') : ''
+}
+
+const nativeEpisodeMappings = new Map()
+
+function nativeMappingKey(src, id) {
+  return nativeSourceKey(src) + '|' + String(id)
+}
+
+function cacheNativeMapping(src, id, value) {
+  if (nativeEpisodeMappings.size >= 128) nativeEpisodeMappings.delete(nativeEpisodeMappings.keys().next().value)
+  nativeEpisodeMappings.set(nativeMappingKey(src, id), value)
+}
+
+function nativeEpisodeCandidates(src, raw) {
+  const seasonNumber = Number(raw.ParentIndexNumber)
+  const episodeNumber = Number(raw.IndexNumber)
+  const seasonGuids = [raw.SeasonId, raw.SeasonGuid].filter(Boolean).map(String)
+  let seasons = []
+  if (!seasonGuids.length && raw.SeriesId) {
+    seasons = extractArray(nativeSignedCall(src, 'GET', '/api/v1/season/list/' + encodeURIComponent(raw.SeriesId), undefined, true))
+  }
+  for (const guid of seasonGuids) seasons.push({ guid: guid })
+  const seen = new Set()
+  const episodes = []
+  for (const season of seasons) {
+    const guid = String(season.guid || season.id || '')
+    if (!guid || seen.has(guid)) continue
+    seen.add(guid)
+    const path = '/api/v1/episode/list/' + encodeURIComponent(guid) + '?guid=' + encodeURIComponent(guid)
+    const rows = extractArray(nativeSignedCall(src, 'GET', path, undefined, true))
+    for (const row of rows) {
+      const sameSeason = !Number.isFinite(seasonNumber) || Number(row.season_number) === seasonNumber
+      const sameEpisode = !Number.isFinite(episodeNumber) || Number(row.episode_number) === episodeNumber
+      const fileName = raw.Path ? String(raw.Path).split(/[\\/]/).pop() : ''
+      const sameFile = fileName && row.file_name && fileName === String(row.file_name)
+      if ((sameSeason && sameEpisode) || sameFile) episodes.push(row)
+    }
+  }
+  return episodes
+}
+
+function compatibilityNativeTarget(src, episodeID, raw, seriesHint) {
+  const cached = nativeEpisodeMappings.get(nativeMappingKey(src, episodeID))
+  if (cached) return cached
+  const detail = raw || compatibilityDetail(src, episodeID)
+  const mediaID = compactGuid(episodeID) ||
+    compactGuid((detail.MediaSources || [])[0] && (detail.MediaSources || [])[0].Id) || String(episodeID)
+  const infoHint = Object.assign({}, detail)
+  if (!infoHint.SeriesId && seriesHint) infoHint.SeriesId = seriesHint
+  let lastError
+  const candidates = nativeEpisodeCandidates(src, infoHint)
+  for (const candidate of candidates) {
+    try {
+      const info = nativeSignedCall(src, 'POST', '/api/v1/play/info', { item_guid: candidate.guid }, false, 2000)
+      if (compactGuid(info && info.media_guid) !== mediaID) continue
+      const resolved = Object.assign({}, info, { remoteItemID: String(candidate.guid), mediaID: mediaID })
+      cacheNativeMapping(src, episodeID, resolved)
+      cacheNativeMedia(src, resolved.remoteItemID, Object.assign({}, info, mediaQuality(raw || detail), { _native: true }))
+      return resolved
+    } catch (error) {
+      lastError = error
+    }
+  }
+  try {
+    const info = nativeSignedCall(src, 'POST', '/api/v1/play/info', { item_guid: episodeID }, false, 2000)
+    if (info && info.media_guid) {
+      const resolved = Object.assign({}, info, { remoteItemID: String(episodeID), mediaID: compactGuid(info.media_guid) || String(episodeID) })
+      cacheNativeMapping(src, episodeID, resolved)
+      cacheNativeMedia(src, resolved.remoteItemID, Object.assign({}, info, mediaQuality(raw || detail), { _native: true }))
+      return resolved
+    }
+  } catch (error) {
+    lastError = error
+  }
+  if (lastError) throw lastError
+  throw new Error('未找到对应原生分集 GUID，已跳过上报')
 }
 
 function cacheNativeMedia(src, itemID, media) {
@@ -255,23 +367,63 @@ function cachedNativeMedia(src, itemID) {
   return nativeMediaCache.get(String(src.id || src.url) + '|' + String(itemID))
 }
 
-function nativePlaybackRecord(src, itemID, positionSec, durationSec, completed) {
-  if (completed) return nativeSetPlayed(src, itemID, true)
+function mediaQuality(raw) {
+  const source = raw && (raw.MediaSources || [])[0]
+  if (!source) return { resolution: '', bitrate: 0 }
+  const video = (source.MediaStreams || []).find(function (stream) { return stream.Type === 'Video' })
+  const height = Number(source.Height || (video && video.Height) || 0)
+  const resolution = height >= 2160 ? '4k' : height >= 1080 ? '1080' : height >= 720 ? '720' : height >= 480 ? '480' : height ? String(height) : ''
+  return { resolution: resolution, bitrate: Number(source.BitRate || (video && video.BitRate) || 0) }
+}
+
+function nativePrepareMedia(src, itemID, raw) {
+  const sourceKey = nativeSourceKey(src)
+  if (nativeUnsupportedSources.has(sourceKey)) {
+    throw nativeError('飞牛原生接口不可用', null, true)
+  }
   let media = cachedNativeMedia(src, itemID)
-  if (!media) {
-    media = nativeSignedCall(src, 'POST', '/api/v1/play/info', { item_guid: itemID })
+  if (!media || !media._native) {
+    media = nativeSignedCall(src, 'POST', '/api/v1/play/info', { item_guid: itemID }, false, 2000)
+    if (!media || !media.media_guid) throw nativeError('飞牛原生 play/info 未返回 media_guid', null, false)
+    media = Object.assign({}, media, mediaQuality(raw), { _native: true })
+    cacheNativeMedia(src, itemID, media)
+  } else if (raw) {
+    media = Object.assign({}, media, mediaQuality(raw))
     cacheNativeMedia(src, itemID, media)
   }
-  const mediaGuid = media && (media.media_guid || media.guid)
-  if (!mediaGuid) throw new Error('飞牛未返回可回传播放进度的媒体 ID')
+  return media
+}
+
+function nativePlaybackRecord(src, itemID, positionSec, durationSec, completed) {
+  if (completed) return nativeSetPlayed(src, itemID, true)
+  let media
+  try {
+    media = nativePrepareMedia(src, itemID)
+  } catch (error) {
+    if (error.nativeUnsupported) nativeUnsupportedSources.add(nativeSourceKey(src))
+    throw error
+  }
+  const mediaGuid = media.media_guid
+  const basePath = normalizeBaseURL(src).replace(/^https?:\/\/[^/]+/i, '')
   const payload = {
     item_guid: itemID,
     media_guid: mediaGuid,
+    video_guid: media.video_guid || '',
+    audio_guid: media.audio_guid || '',
+    subtitle_guid: media.subtitle_guid || '_no_display_',
+    resolution: media.resolution || '',
+    bitrate: Number(media.bitrate || 0),
+    audio_encoder: '',
+    video_encoder: '',
+    req_id: '',
+    channels: 0,
+    last_episode_media_guid: '',
+    play_link: basePath + '/api/v1/media/range/' + encodeURIComponent(mediaGuid),
+    start_timestamp: 0,
+    forced_sdr: 0,
+    without_stream: false,
     ts: Math.max(0, Math.floor(Number(positionSec || 0))),
     duration: Math.max(0, Math.floor(Number(durationSec || 0))),
-  }
-  for (const field of ['video_guid', 'audio_guid', 'subtitle_guid']) {
-    if (media[field]) payload[field] = media[field]
   }
   return nativeSignedCall(src, 'POST', '/api/v1/play/record', payload)
 }
@@ -297,6 +449,34 @@ function nativePlaybackBookmark(src, itemID) {
     played: Boolean(record.watched || record.is_watched),
     updatedAt: updatedAt,
   }
+}
+
+function nativeReadState(src, itemID) {
+  const listed = nativePlaybackBookmark(src, itemID)
+  if (listed) return { positionSec: listed.positionSec, played: listed.played }
+  try {
+    const item = nativeSignedCall(src, 'GET', '/api/v1/item/' + encodeURIComponent(itemID), undefined, true)
+    if (item && typeof item === 'object' && ('ts' in item || 'watched' in item || 'is_watched' in item)) {
+      return {
+        positionSec: Number(item.ts || 0) || 0,
+        played: Boolean(item.watched || item.is_watched),
+      }
+    }
+  } catch (_) {}
+  return null
+}
+
+function nativeVerifyPlayback(src, itemID, positionSec, completed) {
+  const expected = Number(positionSec || 0)
+  let state = null
+  try {
+    state = nativeReadState(src, itemID)
+  } catch (_) {}
+  const actual = state ? state.positionSec : NaN
+  const played = Boolean(state && state.played)
+  const match = Boolean(state) && (completed ? played :
+    Math.abs(actual - expected) <= 2 && (expected === 0 || actual > 0))
+  return match
 }
 
 /**
@@ -741,8 +921,6 @@ function resolveStream(src, itemID, episodeID) {
       item_guid: targetGuid,
     },
   }) || {}
-  cacheNativeMedia(src, targetGuid, playInfo)
-
   const base = normalizeBaseURL(src)
   const explicitURL = playInfo.direct_url || playInfo.stream_url
   const mediaGuid = playInfo.media_guid
@@ -750,6 +928,14 @@ function resolveStream(src, itemID, episodeID) {
     ? ENDPOINTS.mediaRange + '/' + encodeURIComponent(mediaGuid)
     : ENDPOINTS.directVideo + '/' + encodeURIComponent(targetGuid))
   const streams = !explicitURL && mediaGuid ? getMediaStreams(src, mediaGuid) : undefined
+  if (mediaGuid) {
+    const video = streams && streams.video_stream
+    cacheNativeMedia(src, targetGuid, Object.assign({}, playInfo, {
+      _native: true,
+      resolution: video ? String(video.height >= 2160 ? '4k' : video.height >= 1080 ? '1080' : video.height >= 720 ? '720' : video.height || '') : '',
+      bitrate: Number(video && video.bps || 0),
+    }))
+  }
 
   const subtitles = []
   const rawSubs = (streams && streams.subtitle_streams) || playInfo.subtitles || playInfo.subtitle_streams || []
@@ -900,7 +1086,10 @@ function reportProgress(src, epID, posSec, durSec, completed) {
  * 退出播放时向飞牛服务端上报最终播放进度与完成态。
  */
 function reportStopped(src, epID, posSec, durSec, completed) {
-  reportProgress(src, epID, posSec, durSec, completed)
+  nativePlaybackRecord(src, epID, posSec, durSec, completed)
+  if (!nativeVerifyPlayback(src, epID, posSec, completed)) {
+    throw new Error('飞牛原生记录回读不一致')
+  }
 }
 
 /**
@@ -1184,7 +1373,10 @@ function resolveCompatibilityStream(src, itemID, episodeID) {
   const id = episodeID || itemID
   const raw = compatibilityDetail(src, id)
   const media = (raw.MediaSources || [])[0]
-  if (media && media.Id) cacheNativeMedia(src, id, { media_guid: media.Id })
+  try {
+    const mapping = compatibilityNativeTarget(src, id, raw, itemID)
+    nativePrepareMedia(src, mapping.remoteItemID, raw)
+  } catch (_) {}
   const token = compatibilitySession(src, false).token
   const video = compatibilityBase(src) + '/Videos/' + encodeURIComponent(id)
   const params = { static: true, api_key: token }
