@@ -1392,41 +1392,38 @@ function compatibilityResume(src, limit, shelfID, start) {
   return compatibilityCall(src, compatibilityQuery(compatibilityUserPath(src) + '/Items/Resume', params), 'GET', undefined, true)
 }
 
-/** 写入兼容协议的播放会话，按宿主回调区分进度与停止。 */
 function compatibilityReport(src, epID, posSec, durSec, completed, endpoint) {
-  let nativeError
+  const position = Number(posSec || 0)
   try {
-    nativePlaybackRecord(src, epID, posSec, durSec, completed)
+    const mapping = compatibilityNativeTarget(src, epID)
+    nativePlaybackRecord(src, mapping.remoteItemID, posSec, durSec, completed)
+    if (endpoint === 'Stopped' && !nativeVerifyPlayback(src, mapping.remoteItemID, position, completed)) {
+      throw new Error('飞牛原生记录回读不一致')
+    }
     return
   } catch (error) {
-    nativeError = error
+    if (!error.nativeUnsupported) throw error
   }
-  try {
-    const media = cachedNativeMedia(src, epID)
-    const payload = {
-      ItemId: epID,
-      PositionTicks: Math.max(0, Math.round(Number(posSec || 0) * 10000000)),
-      PlayMethod: 'DirectPlay',
-      CanSeek: true,
-      IsMuted: false,
-      IsPaused: endpoint === 'Progress',
-      EventName: completed ? 'stop' : 'timeupdate',
-      Failed: false,
-      PlaySessionId: 'anikino-' + anikino.crypto.md5(String(src.id || src.url) + '|' + epID).slice(0, 16),
-    }
-    if (media && media.media_guid) payload.MediaSourceId = media.media_guid
-    compatibilityCall(src, '/Sessions/Playing/' + endpoint, 'POST', payload)
-    if (completed) {
-      compatibilityCall(src, compatibilityUserPath(src) + '/PlayedItems/' + encodeURIComponent(epID), 'POST')
-    }
-  } catch (_) {
-    throw nativeError
+  compatibilityCall(src, '/Sessions/Playing/' + endpoint, 'POST', {
+    ItemId: epID,
+    PositionTicks: Math.max(0, Math.round(position * 10000000)),
+    PlayMethod: 'DirectPlay',
+    CanSeek: true,
+    IsMuted: false,
+    IsPaused: false,
+    EventName: completed ? 'stop' : 'timeupdate',
+    Failed: false,
+    PlaySessionId: 'anikino-' + anikino.crypto.md5(String(src.id || src.url) + '|' + epID).slice(0, 16),
+  })
+  if (completed) {
+    compatibilityCall(src, compatibilityUserPath(src) + '/PlayedItems/' + encodeURIComponent(epID), 'POST')
   }
 }
 
-function compatibilityBookmark(src, episodeID) {
+function compatibilityBookmark(src, episodeID, itemID) {
   try {
-    const native = nativePlaybackBookmark(src, episodeID)
+    const mapping = compatibilityNativeTarget(src, episodeID, undefined, itemID)
+    const native = nativePlaybackBookmark(src, mapping.remoteItemID)
     if (native) return native
   } catch (_) {
     // 兼容服务没有原生签名接口时继续查询其用户数据。
@@ -1506,8 +1503,8 @@ const compatibilityAPI = {
     const count = Number(data.TotalRecordCount) || 0
     return { items: items, start: start, total: 0, nextStart: rows.length && (count ? end < count : rows.length === size) ? end : 0 }
   },
-  getPlaybackBookmark: function (src, _itemID, episodeID) {
-    return compatibilityBookmark(src, episodeID)
+  getPlaybackBookmark: function (src, itemID, episodeID) {
+    return compatibilityBookmark(src, episodeID, itemID)
   },
   reportProgress: function (src, episodeID, position, duration, completed) {
     compatibilityReport(src, episodeID, position, duration, completed, 'Progress')
@@ -1518,7 +1515,8 @@ const compatibilityAPI = {
   setPlayed: function (src, itemID, episodeID, played) {
     const target = episodeID || itemID
     try {
-      nativeSetPlayed(src, target, played)
+      const mapping = compatibilityNativeTarget(src, target)
+      nativeSetPlayed(src, mapping.remoteItemID, played)
     } catch (error) {
       try {
         compatibilityCall(src, compatibilityUserPath(src) + '/PlayedItems/' + encodeURIComponent(target), played ? 'POST' : 'DELETE')
