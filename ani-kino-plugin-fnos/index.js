@@ -165,6 +165,140 @@ function login(src) {
   return token
 }
 
+const NATIVE_SIGN_KEY = 'NDzZTVxnRKP8Z0jXg1VAMonaG8akvh'
+const NATIVE_SIGN_SECRET = '16CCEB3D-AB42-077D-36A1-F355324E4237'
+const nativeMediaCache = new Map()
+
+/** 原生接口用路径、正文散列和毫秒时间戳签名，登录与回传均需经过这一层。 */
+function nativeSignHeaders(src, method, path, json, token, timeoutMs) {
+  const basePath = normalizeBaseURL(src).replace(/^https?:\/\/[^/]+/i, '')
+  const signPath = (basePath + path).replace(/\/+/g, '/')
+  const body = json === undefined ? '' : JSON.stringify(json)
+  const nonce = String(Math.floor(Math.random() * 900000) + 100000)
+  const timestamp = Date.now()
+  const digest = anikino.crypto.md5(body || '')
+  const sign = anikino.crypto.md5([
+    NATIVE_SIGN_KEY, signPath, nonce, timestamp, digest, NATIVE_SIGN_SECRET,
+  ].join('_'))
+  const headers = buildAuthHeaders(token)
+  headers['Authx'] = 'nonce=' + nonce + '&timestamp=' + timestamp + '&sign=' + sign
+  if (token) headers['Cookie'] = 'mode=relay; fnos-token=' + token
+  else headers['Cookie'] = 'mode=relay'
+  return doRequest(src, method, normalizeBaseURL(src) + path, {
+    headers: headers,
+    json: json,
+    timeoutMs: timeoutMs || 1500,
+  })
+}
+
+function nativeLogin(src) {
+  const username = String((src && src.username) || '').trim()
+  const secret = String((src && src.password) || '')
+  if (!username || !secret) throw new Error('请填写飞牛账号与密码')
+  const result = nativeSignHeaders(src, 'POST', '/api/v2/user/loginByPassword', {
+    app_name: 'trimemedia-web',
+    username: username,
+    password: /^[a-f0-9]{64}$/i.test(secret) ? secret.toLowerCase() : anikino.crypto.sha256(secret),
+  }, '', 1500)
+  if (result.status === 404) {
+    const token = login(src)
+    anikino.kv.set('native-token:' + tokenCacheKey(src), token)
+    return token
+  }
+  const code = result.data && result.data.code
+  if (result.status >= 400 || (code !== undefined && code !== 0 && code !== 200)) {
+    const message = (result.data && (result.data.msg || result.data.message)) || ('HTTP ' + result.status)
+    throw new Error('飞牛原生登录失败：' + message)
+  }
+  const token = extractToken(result)
+  if (!token) throw new Error('飞牛原生登录成功但未返回有效 Token')
+  anikino.kv.set('native-token:' + tokenCacheKey(src), token)
+  return token
+}
+
+function nativeToken(src, renew) {
+  const key = 'native-token:' + tokenCacheKey(src)
+  if (!renew) {
+    const cached = anikino.kv.get(key)
+    if (cached) return cached
+    if (src && src.token) return src.token
+  }
+  return nativeLogin(src)
+}
+
+/** 原生写接口返回业务错误时不能当作成功，否则宿主会丢弃待重传的进度。 */
+function nativeSignedCall(src, method, path, json, allowMissing, timeoutMs) {
+  let token = nativeToken(src, false)
+  const send = () => nativeSignHeaders(src, method, path, json, token, timeoutMs)
+  let result = send()
+  if (result.status === 401 || (result.data && (result.data.code === 401 || result.data.code === 10001))) {
+    token = nativeToken(src, true)
+    result = send()
+  }
+  if (allowMissing && result.status === 404) return {}
+  const code = result.data && result.data.code
+  if (result.status >= 400 || (code !== undefined && code !== 0 && code !== 200)) {
+    const message = (result.data && (result.data.msg || result.data.message)) || ('HTTP ' + result.status)
+    throw new Error('飞牛原生接口请求失败：' + message)
+  }
+  return result.data && result.data.data !== undefined ? result.data.data : result.data
+}
+
+function cacheNativeMedia(src, itemID, media) {
+  if (!media) return
+  const key = String(src.id || src.url) + '|' + String(itemID)
+  if (nativeMediaCache.size >= 128) nativeMediaCache.delete(nativeMediaCache.keys().next().value)
+  nativeMediaCache.set(key, media)
+}
+
+function cachedNativeMedia(src, itemID) {
+  return nativeMediaCache.get(String(src.id || src.url) + '|' + String(itemID))
+}
+
+function nativePlaybackRecord(src, itemID, positionSec, durationSec, completed) {
+  if (completed) return nativeSetPlayed(src, itemID, true)
+  let media = cachedNativeMedia(src, itemID)
+  if (!media) {
+    media = nativeSignedCall(src, 'POST', '/api/v1/play/info', { item_guid: itemID })
+    cacheNativeMedia(src, itemID, media)
+  }
+  const mediaGuid = media && (media.media_guid || media.guid)
+  if (!mediaGuid) throw new Error('飞牛未返回可回传播放进度的媒体 ID')
+  const payload = {
+    item_guid: itemID,
+    media_guid: mediaGuid,
+    ts: Math.max(0, Math.floor(Number(positionSec || 0))),
+    duration: Math.max(0, Math.floor(Number(durationSec || 0))),
+  }
+  for (const field of ['video_guid', 'audio_guid', 'subtitle_guid']) {
+    if (media[field]) payload[field] = media[field]
+  }
+  return nativeSignedCall(src, 'POST', '/api/v1/play/record', payload)
+}
+
+function nativeSetPlayed(src, itemID, played) {
+  return nativeSignedCall(src, played ? 'POST' : 'DELETE', '/api/v1/item/watched', {
+    item_guid: itemID,
+    lan: 'zh-CN',
+  })
+}
+
+function nativePlaybackBookmark(src, itemID) {
+  const data = nativeSignedCall(src, 'GET', '/api/v1/play/list', undefined, true)
+  const rows = extractArray(data)
+  const record = rows.find(function (row) {
+    return String(row.episode_guid || row.guid || '') === String(itemID)
+  })
+  if (!record) return null
+  const updatedAt = playbackRecordTime(record)
+  if (!updatedAt) return null
+  return {
+    positionSec: Number(record.ts || record.position || 0) || 0,
+    played: Boolean(record.watched || record.is_watched),
+    updatedAt: updatedAt,
+  }
+}
+
 /**
  * 获取可用 Token：优先使用插件最近登录取得的 Token，再回退到源配置。
  * @param {object} src 播放源配置
@@ -607,6 +741,7 @@ function resolveStream(src, itemID, episodeID) {
       item_guid: targetGuid,
     },
   }) || {}
+  cacheNativeMedia(src, targetGuid, playInfo)
 
   const base = normalizeBaseURL(src)
   const explicitURL = playInfo.direct_url || playInfo.stream_url
@@ -736,6 +871,12 @@ function playbackRecordTime(record) {
  * 读取单集记录用于比对，保留没有真实服务器时间的记录供本机续播。
  */
 function getPlaybackBookmark(src, _itemID, epID) {
+  try {
+    const native = nativePlaybackBookmark(src, epID)
+    if (native) return native
+  } catch (_) {
+    // 旧版接口没有签名播放列表时仍可使用既有查询。
+  }
   const rows = extractArray(authedRequest(src, 'GET', ENDPOINTS.playList))
   const record = rows.find(function (row) { return String(row.episode_guid || row.guid || '') === epID })
   if (!record) return null
@@ -752,14 +893,7 @@ function getPlaybackBookmark(src, _itemID, epID) {
  * 向飞牛服务端周期上报播放进度。
  */
 function reportProgress(src, epID, posSec, durSec, completed) {
-  authedRequest(src, 'POST', ENDPOINTS.playRecord, {
-    json: {
-      item_guid: epID,
-      ts: Math.floor(posSec || 0),
-      duration: Math.floor(durSec || 0),
-      watched: Boolean(completed),
-    },
-  })
+  nativePlaybackRecord(src, epID, posSec, durSec, completed)
 }
 
 /**
@@ -774,12 +908,7 @@ function reportStopped(src, epID, posSec, durSec, completed) {
  */
 function setPlayed(src, itemID, episodeID, played) {
   const target = episodeID || itemID
-  authedRequest(src, 'POST', ENDPOINTS.itemWatched, {
-    json: {
-      item_guid: target,
-      watched: Boolean(played),
-    },
-  })
+  nativeSetPlayed(src, target, played)
 }
 
 const nativeAPI = {
@@ -1055,6 +1184,7 @@ function resolveCompatibilityStream(src, itemID, episodeID) {
   const id = episodeID || itemID
   const raw = compatibilityDetail(src, id)
   const media = (raw.MediaSources || [])[0]
+  if (media && media.Id) cacheNativeMedia(src, id, { media_guid: media.Id })
   const token = compatibilitySession(src, false).token
   const video = compatibilityBase(src) + '/Videos/' + encodeURIComponent(id)
   const params = { static: true, api_key: token }
@@ -1071,10 +1201,51 @@ function compatibilityResume(src, limit, shelfID, start) {
 }
 
 /** 写入兼容协议的播放会话，按宿主回调区分进度与停止。 */
-function compatibilityReport(src, epID, posSec, endpoint) {
-  compatibilityCall(src, '/Sessions/Playing/' + endpoint, 'POST', {
-    ItemId: epID, PositionTicks: Math.max(0, Math.round(Number(posSec || 0) * 10000000)), PlayMethod: 'DirectPlay',
-  })
+function compatibilityReport(src, epID, posSec, durSec, completed, endpoint) {
+  let nativeError
+  try {
+    nativePlaybackRecord(src, epID, posSec, durSec, completed)
+    return
+  } catch (error) {
+    nativeError = error
+  }
+  try {
+    const media = cachedNativeMedia(src, epID)
+    const payload = {
+      ItemId: epID,
+      PositionTicks: Math.max(0, Math.round(Number(posSec || 0) * 10000000)),
+      PlayMethod: 'DirectPlay',
+      CanSeek: true,
+      IsMuted: false,
+      IsPaused: endpoint === 'Progress',
+      EventName: completed ? 'stop' : 'timeupdate',
+      Failed: false,
+      PlaySessionId: 'anikino-' + anikino.crypto.md5(String(src.id || src.url) + '|' + epID).slice(0, 16),
+    }
+    if (media && media.media_guid) payload.MediaSourceId = media.media_guid
+    compatibilityCall(src, '/Sessions/Playing/' + endpoint, 'POST', payload)
+    if (completed) {
+      compatibilityCall(src, compatibilityUserPath(src) + '/PlayedItems/' + encodeURIComponent(epID), 'POST')
+    }
+  } catch (_) {
+    throw nativeError
+  }
+}
+
+function compatibilityBookmark(src, episodeID) {
+  try {
+    const native = nativePlaybackBookmark(src, episodeID)
+    if (native) return native
+  } catch (_) {
+    // 兼容服务没有原生签名接口时继续查询其用户数据。
+  }
+  const user = compatibilityDetail(src, episodeID).UserData || {}
+  const updatedAt = Date.parse(user.LastPlayedDate || '') || 0
+  return updatedAt ? {
+    positionSec: Number(user.PlaybackPositionTicks || 0) / 10000000,
+    played: Boolean(user.Played),
+    updatedAt: updatedAt,
+  } : null
 }
 
 const compatibilityAPI = {
@@ -1107,7 +1278,16 @@ const compatibilityAPI = {
     const raw = compatibilityDetail(src, itemID)
     const rows = raw.Type === 'Series' ? compatibilityEpisodes(src, itemID) : [raw]
     const episodes = rows.map(function (row) { return compatibilityEpisode(src, itemID, row) })
-    const resume = episodes.find(function (episode) { return !episode.played && episode.positionSec > 5 }) || episodes[0]
+    let resume = episodes[0]
+    let latest = 0
+    episodes.forEach(function (episode, index) {
+      const user = rows[index].UserData || {}
+      const updatedAt = Date.parse(user.LastPlayedDate || '') || 0
+      if (!episode.played && episode.positionSec > 5 && updatedAt > latest) {
+        latest = updatedAt
+        resume = episode
+      }
+    })
     return { item: compatibilityItem(src, raw, ''), episodes: episodes, lastEpisodeId: resume ? resume.id : '', lastPosition: resume ? resume.positionSec : 0, isAdmin: false }
   },
   resolveStream: resolveCompatibilityStream,
@@ -1135,14 +1315,25 @@ const compatibilityAPI = {
     return { items: items, start: start, total: 0, nextStart: rows.length && (count ? end < count : rows.length === size) ? end : 0 }
   },
   getPlaybackBookmark: function (src, _itemID, episodeID) {
-    const user = compatibilityDetail(src, episodeID).UserData || {}
-    const updatedAt = Date.parse(user.LastPlayedDate || '') || 0
-    return updatedAt ? { positionSec: Number(user.PlaybackPositionTicks || 0) / 10000000, played: Boolean(user.Played), updatedAt: updatedAt } : null
+    return compatibilityBookmark(src, episodeID)
   },
-  reportProgress: function (src, episodeID, position) { compatibilityReport(src, episodeID, position, 'Progress') },
-  reportStopped: function (src, episodeID, position) { compatibilityReport(src, episodeID, position, 'Stopped') },
+  reportProgress: function (src, episodeID, position, duration, completed) {
+    compatibilityReport(src, episodeID, position, duration, completed, 'Progress')
+  },
+  reportStopped: function (src, episodeID, position, duration, completed) {
+    compatibilityReport(src, episodeID, position, duration, completed, 'Stopped')
+  },
   setPlayed: function (src, itemID, episodeID, played) {
-    compatibilityCall(src, compatibilityUserPath(src) + '/PlayedItems/' + encodeURIComponent(episodeID || itemID), played ? 'POST' : 'DELETE')
+    const target = episodeID || itemID
+    try {
+      nativeSetPlayed(src, target, played)
+    } catch (error) {
+      try {
+        compatibilityCall(src, compatibilityUserPath(src) + '/PlayedItems/' + encodeURIComponent(target), played ? 'POST' : 'DELETE')
+      } catch (_) {
+        throw error
+      }
+    }
   },
 }
 compatibilityAPI.listWatchHistory = compatibilityAPI.listContinueWatching
